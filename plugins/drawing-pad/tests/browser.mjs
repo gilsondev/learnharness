@@ -30,7 +30,11 @@ try {
   assert.doesNotMatch(fs.readFileSync(path.join(evidence, "fixture.js"), "utf8"), /(?:from\s*|import\s*)["']node:/, "the fixture must not retain any Node runtime import");
   const html = `<!doctype html><html class="dark"><head><meta charset="utf-8"><link rel="stylesheet" href="/plugin.css"><link rel="stylesheet" href="/katex/katex.min.css"><link rel="stylesheet" href="/styles/capture-parent.css"><style>
     html.dark{color-scheme:dark}html.light{color-scheme:light}
-    *{box-sizing:border-box} body{margin:0;background:var(--background);color:var(--foreground);font-family:monospace} #bar{height:48px;display:flex;gap:12px;padding:8px 240px;background:var(--card)} button{font:inherit;font-size:12px;padding:6px 10px;background:var(--card);color:var(--foreground);border:1px solid var(--border);border-radius:6px;cursor:pointer} button[data-variant=secondary]{background:var(--border)}button:disabled{opacity:.4}button svg{display:block;width:16px;height:16px}input{background:var(--background);color:var(--foreground);border:1px solid var(--border)}
+    *{box-sizing:border-box} body{margin:0;background:var(--background);color:var(--foreground);font-family:monospace} #bar{height:48px;display:flex;gap:12px;padding:8px 240px;background:var(--card)} button{font:inherit;font-size:12px;padding:6px 10px;background:var(--card);color:var(--foreground);border:1px solid var(--border);border-radius:6px;cursor:pointer} button[data-variant=secondary]{background:var(--border)}
+    /* The host Button's outline and secondary variants (components/ui/button.tsx), through the same tokens. */
+    :root{--input:var(--border)} .drawing-pad-tools button[data-variant=outline]{background:var(--background);border:1px solid var(--input)}
+    html.dark .drawing-pad-tools button[data-variant=outline]{background:color-mix(in srgb,var(--input) 30%,transparent)}
+    .drawing-pad-tools button[data-variant=secondary]{background:var(--secondary);border:0}button:disabled{opacity:.4}button svg{display:block;width:16px;height:16px}input{background:var(--background);color:var(--foreground);border:1px solid var(--border)}
     #sidebar{position:fixed;left:0;top:48px;width:220px;bottom:0;background:var(--card)}#pad{position:fixed;left:220px;top:48px;right:0;bottom:0;background:var(--background)}#close-pad{position:absolute;right:12px;top:10px;z-index:10}#settings{position:fixed;inset:150px 300px;background:var(--card);z-index:50;padding:24px}.lh-prose{font-family:serif;font-size:16px;line-height:1.5}.lh-prose p{margin:0 0 8px}#settings[hidden]{display:none}
     /* Match Streamdown's code line layout without loading the host Tailwind stylesheet. */
     [data-streamdown="code-block-body"] code > span { display: block; }
@@ -96,6 +100,29 @@ try {
   };
   const label = () => run(() => document.querySelector("#draw").textContent);
   const selectedTool = () => run(() => document.querySelector('.drawing-pad-tools button[data-variant="secondary"]')?.getAttribute("aria-label"));
+  // How far the selected and an unselected tool's fill and border sit from the page color.
+  const assertSelectedStandsOut = async () => {
+    const [selectedFill, otherFill, selectedBorder, otherBorder] = await run(() => {
+      // Composite each color over the page in a canvas: fills may be translucent (color-mix with transparent).
+      const page = getComputedStyle(document.querySelector(".drawing-pad-root")).backgroundColor;
+      const paint = (...layers) => {
+        const context = document.createElement("canvas").getContext("2d");
+        for (const fill of [page, ...layers]) { context.fillStyle = fill; context.fillRect(0, 0, 1, 1); }
+        return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
+      };
+      const base = paint(), distance = (...layers) => Math.hypot(...paint(...layers).map((channel, index) => channel - base[index]));
+      const buttons = [...document.querySelectorAll(".drawing-pad-tools > span button")].slice(0, 8);
+      const selected = buttons.find(button => button.closest("span").hasAttribute("data-selected")), other = buttons.find(button => button !== selected);
+      // A 0px border shows only the fill beneath it.
+      const fill = button => distance(getComputedStyle(button).backgroundColor);
+      const border = button => { const style = getComputedStyle(button);
+        return parseFloat(style.borderTopWidth) ? distance(style.backgroundColor, style.borderTopColor) : fill(button); };
+      return [fill(selected), fill(other), border(selected), border(other)];
+    });
+    assert.ok(selectedFill > otherFill, `selected fill ${selectedFill} stands out more than ${otherFill}`);
+    assert.ok(selectedBorder > otherBorder, `selected border ${selectedBorder} stands out more than ${otherBorder}`);
+    assert.equal(await run(() => document.querySelectorAll(".drawing-pad-tools > span[data-selected]").length), 1);
+  };
   const editButtons = () => run(() => ["Undo", "Clear"].map(name => {
     const button = [...document.querySelectorAll(".drawing-pad-tools button")]
       .find(button => (button.getAttribute("aria-label") ?? button.textContent) === name);
@@ -184,6 +211,9 @@ try {
     const box = line.getBoundingClientRect();
     return box.width === 1 && box.height === 22 && document.elementFromPoint(box.x, box.y + 11) === document.querySelector(".drawing-pad-ink");
   })), true, "separators are 1x22 and pass pointer input through to the canvas");
+  await assertSelectedStandsOut(); await button("Text"); await assertSelectedStandsOut();
+  assert.equal(await run(() => document.querySelector(".drawing-pad-tools > span[data-selected] button").getAttribute("aria-label")), "Text");
+  await button("Pen");
   group("tools grouped Pen/Eraser/Hand | shapes/Text | Undo/Clear with decorative separators; icon-only except Clear");
 
   const toolbarLayout = await run(() => {
@@ -1069,6 +1099,7 @@ try {
   await assertPalettePNG(images(await call("submit", { accept: false }))[0].data, [239, 241, 245], [0, 0, 0], [76, 79, 105]);
   assert.deepEqual(await run(() => [document.body, document.querySelector(".drawing-pad-root"), document.querySelector("#bar"), document.querySelector("#draw")].map(node => getComputedStyle(node).backgroundColor)),
     ["rgb(239, 241, 245)", "rgb(239, 241, 245)", "rgb(230, 233, 239)", "rgb(230, 233, 239)"]);
+  await assertSelectedStandsOut();
   group("app light mode uses default BLACK ink and light reference/export/chrome despite a dark OS preference");
 
   await setInk("dark", "#12AB34"); assert.deepEqual(await inkRGB(), [0, 0, 0], "inactive-mode preference does not recolor the active light sheet");

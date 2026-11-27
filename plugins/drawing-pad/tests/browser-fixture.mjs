@@ -60,7 +60,9 @@ const bindPage = () => { shortcutPageOff?.(); shortcutPageOff = manager.register
 function refresh() { if (action) topButton.textContent = action.name; }
 function handleButton(container, initial) {
   let props = initial;
-  const button = document.createElement("button"); button.type = "button"; container.append(button);
+  // Same nesting as the host's mount(): container > div[data-plugin-ui-widget] > button.
+  const widget = document.createElement("div"), button = document.createElement("button");
+  widget.dataset.pluginUiWidget = ""; button.type = "button"; widget.append(button); container.append(widget);
   const render = () => {
     button.replaceChildren();
     if (props.icon) { const icon = document.createElement("span"); icon.innerHTML = props.icon; button.append(icon); }
@@ -69,7 +71,7 @@ function handleButton(container, initial) {
     button.disabled = !!props.disabled; button.title = props.title ?? ""; button.dataset.variant = props.variant ?? "default";
   };
   button.onclick = () => Promise.resolve(props.onClick()).catch(error => errors.push(String(error)));
-  render(); return { update(next) { props = { ...props, ...next }; render(); }, dispose() { button.remove(); } };
+  render(); return { update(next) { props = { ...props, ...next }; render(); }, dispose() { widget.remove(); } };
 }
 function showSettings() {
   const panel = document.querySelector("#settings"), field = document.querySelector("#dark-ink");

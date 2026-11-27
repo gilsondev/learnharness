@@ -77,7 +77,8 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     ["Rectangle", "rectangle", RECTANGLE], ["Ellipse", "ellipse", ELLIPSE], ["Arrow", "arrow", ARROW], ["Text", "text", TEXT]] as const)
     .map(([label, tool, icon]) => {
       if (tool === "line") separator();
-      return { label, tool, handle: toolButton(label, () => sheets.setTool(state, tool), icon) };
+      const handle = toolButton(label, () => sheets.setTool(state, tool), icon);
+      return { label, tool, handle, target: toolbar.lastElementChild as HTMLElement };
     });
   const commitHistory = (strokes: Entry[]) => sheets.update(state, strokes);
   const editable = () => !disposed && !signal.aborted && !preparing && !failure && !!state.draft && pointerId === undefined;
@@ -104,7 +105,10 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     if (disposed) return;
     const draft = state.draft;
     toolbar.setAttribute("aria-label", `Drawing tools. ${tools.find(({ tool }) => tool === state.tool)!.label} selected.`);
-    for (const { tool, handle } of tools) setButton(handle, { variant: state.tool === tool ? "secondary" : "outline", disabled: preparing || !!failure });
+    for (const { tool, handle, target } of tools) {
+      setButton(handle, { variant: state.tool === tool ? "secondary" : "outline", disabled: preparing || !!failure });
+      target.toggleAttribute("data-selected", state.tool === tool);
+    }
     const historyDisabled = preparing || !!failure || pointerId !== undefined || !draft?.strokes.length;
     setButton(undo, { disabled: historyDisabled });
     setButton(clear, { disabled: historyDisabled });

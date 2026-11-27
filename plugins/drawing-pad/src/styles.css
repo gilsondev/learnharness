@@ -8,6 +8,13 @@
   min-height: 48px; padding: 8px 12px; overflow-x: auto; pointer-events: none;
 }
 .drawing-pad-tools > span { flex: 0 0 auto; pointer-events: auto; }
+/* The host's secondary look is flatter than outline; the selected tool must stand out. */
+.drawing-pad-root .drawing-pad-tools > span[data-selected] button {
+  background: var(--accent); border: 1px solid var(--muted-foreground);
+}
+@media (forced-colors: active) {
+  .drawing-pad-root .drawing-pad-tools > span[data-selected] button { outline: 2px solid Highlight; }
+}
 /* A gesture temporarily locks Undo/Clear, without the repeated opacity change. */
 .drawing-pad-tools[data-gesture-lock] button:disabled { opacity: 1; }
 /* clip, not hidden: a hidden box still scrolls to reveal a focused caret, which
