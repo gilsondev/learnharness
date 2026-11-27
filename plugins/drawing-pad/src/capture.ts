@@ -1,6 +1,6 @@
 import { toSvg } from "html-to-image";
 import { abortable, frame } from "./abort.ts";
-import { paintInk } from "./strokes.ts";
+import { paintInk, textFont, visibleStrokes } from "./strokes.ts";
 import { referenceFontCSS } from "./fonts.ts";
 import { exportBounds, exportRaster, referenceBounds } from "./geometry.ts";
 import type { Capture, Draft } from "./state.ts";
@@ -94,6 +94,7 @@ export async function exportSheet(captured: Capture, signal: AbortSignal): Promi
   const bounds = exportBounds(draft.width, draft.height, draft.strokes);
   if (!bounds) throw new Error("No visible ink could be captured. Your drawing has been kept.");
   const raster = exportRaster(bounds, draft.pixelRatio, captured.imageScale);
+  await abortable(Promise.all(visibleStrokes(draft.strokes).flatMap(entry => entry.tool === "text" ? [document.fonts.load(textFont(entry.size))] : [])), signal);
   const ink = document.createElement("canvas"); ink.width = raster.width; ink.height = raster.height;
   paintInk(ink, bounds.width, bounds.height, draft.strokes, captured.color, { x: -bounds.x, y: -bounds.y });
   if (!hasVisibleInk(ink)) throw new Error("No visible ink could be captured at the export resolution. Your drawing has been kept.");

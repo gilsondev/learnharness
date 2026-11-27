@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { exportBounds, exportRaster, inkBounds, referenceBounds, viewOrigin } from "../src/geometry.ts";
-import type { Stroke } from "../src/strokes.ts";
+import type { Entry, Stroke } from "../src/strokes.ts";
 const pen = (x: number, y: number, pressure = .5): Stroke => ({ tool: "pen", points: [{ x, y, pressure }] });
 it("resize changes translation, never world scale; widening reveals both sides", () => {
   assert.deepEqual(viewOrigin(800, 600, { x: 0, y: 0 }), { x: 400, y: 300 });
@@ -59,4 +59,10 @@ it("erased distant strokes do not expand the crop and Undo restores their bounds
   assert.ok(exportBounds(0, 0, [far, near])!.width > 100000);
   assert.equal(exportBounds(600, 200, [far, erase]), undefined);
   assert.equal(inkBounds([]), undefined);
+});
+it("text boxes join the export crop and leave it once erased", () => {
+  // Without a canvas the text width is 0; the browser test covers measured widths.
+  const text: Entry = { tool: "text", x: 100, y: 50, text: "ab", size: 18 };
+  assert.deepEqual(exportBounds(0, 0, [text]), { x: 76, y: 26, width: 48, height: 66 });
+  assert.equal(exportBounds(0, 0, [text, { tool: "eraser", points: [{ x: 100, y: 60, pressure: .5 }] }]), undefined);
 });

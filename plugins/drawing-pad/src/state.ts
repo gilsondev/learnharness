@@ -1,6 +1,6 @@
 import { DEFAULT_DARK_INK_COLOR, DEFAULT_IMAGE_SCALE } from "./settings.ts";
 import type { Reference } from "./reference.ts";
-import { inkSignature, visibleStrokes, type Stroke, type Tool } from "./strokes.ts";
+import { inkSignature, visibleStrokes, type Entry, type Tool } from "./strokes.ts";
 
 export interface Draft {
   id: number;
@@ -16,7 +16,7 @@ export interface Draft {
   width: number;
   height: number;
   pixelRatio: number;
-  strokes: Stroke[];
+  strokes: Entry[];
   hasInk: boolean;
 }
 export interface SessionSheet {
@@ -24,6 +24,8 @@ export interface SessionSheet {
   readonly kind: "teaching" | "practice";
   draft?: Draft;
   tool: Tool;
+  /** The last drawing tool selected, restored when Eraser is toggled off. */
+  drawTool: Exclude<Tool, "eraser" | "hand">;
   pan: { x: number; y: number };
   readonly seenPoses: Set<string>;
   sentSignature: string;
@@ -47,7 +49,7 @@ export class Sheets {
   session(id: string, kind: SessionSheet["kind"]): SessionSheet {
     let state = this.sessions.get(id);
     if (!state) {
-      state = { id, kind, tool: "pen", pan: { x: 0, y: 0 }, seenPoses: new Set(), sentSignature: "", readTicket: 0 };
+      state = { id, kind, tool: "pen", drawTool: "pen", pan: { x: 0, y: 0 }, seenPoses: new Set(), sentSignature: "", readTicket: 0 };
       this.sessions.set(id, state);
     }
     if (state.kind !== kind) throw new Error("Drawing session kind changed.");
@@ -96,12 +98,19 @@ export class Sheets {
     this.publish("sheet");
     return draft;
   }
-  update(state: SessionSheet, strokes: Stroke[]): void {
+  update(state: SessionSheet, strokes: Entry[]): void {
     if (!state.draft) return;
     state.draft = { ...state.draft, revision: state.draft.revision + 1, strokes, hasInk: visibleStrokes(strokes).length > 0 };
     this.publish("ink");
   }
-  setTool(state: SessionSheet, tool: Tool): void { state.tool = tool; this.publish("tool"); }
+  setTool(state: SessionSheet, tool: Tool): void {
+    if (tool !== "eraser" && tool !== "hand") state.drawTool = tool;
+    state.tool = tool; this.publish("tool");
+  }
+  /** Any drawing tool to Eraser and back; Hand switches to Pen. */
+  toggleEraser(state: SessionSheet): void {
+    this.setTool(state, state.tool === "hand" ? "pen" : state.tool === "eraser" ? state.drawTool : "eraser");
+  }
   /** Camera movement is not a content edit and cannot invalidate an acceptance. */
   setPan(state: SessionSheet, pan: SessionSheet["pan"]): void { state.pan = pan; this.publish("camera"); }
   undo(state: SessionSheet): void { if (state.draft?.strokes.length) this.update(state, state.draft.strokes.slice(0, -1)); }
@@ -149,6 +158,7 @@ export class Sheets {
     state.draft = undefined;
     state.sentSignature = "";
     state.tool = "pen";
+    state.drawTool = "pen";
     state.pan = { x: 0, y: 0 };
     this.newProblem(state);
     this.publish("sheet");

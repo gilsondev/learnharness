@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { Sheets, type PublishReason } from "../src/state.ts";
-import type { Stroke } from "../src/strokes.ts";
+import type { Entry, Stroke } from "../src/strokes.ts";
 const stroke = (x = 10): Stroke => ({ tool: "pen", points: [{ x, y: 10, pressure: .5 }] });
 const blank = { background: "data:image/png;base64,fixture", backgroundColor: "#141414", width: 500, height: 400, pixelRatio: 2 };
 function fixture(kind: "teaching" | "practice" = "teaching") {
@@ -203,4 +203,28 @@ it("pending and signatures keep their meaning: undo to the sent drawing, missed 
   sheets.update(state, [...state.draft!.strokes, { tool: "eraser", points: [{ x: 400, y: 400, pressure: .5 }] }]);
   assert.equal(sheets.signature(state), signature, "an eraser that misses everything changes nothing"); assert.equal(sheets.pending(state), false);
   sheets.setColor("#ff0000"); assert.notEqual(sheets.signature(state), signature); assert.equal(sheets.pending(state), true);
+});
+it("the eraser toggle returns to the previously selected drawing tool; Hand toggles to Pen", () => {
+  const { sheets, state } = fixture();
+  assert.equal(state.tool, "pen"); sheets.toggleEraser(state); assert.equal(state.tool, "eraser");
+  sheets.toggleEraser(state); assert.equal(state.tool, "pen");
+  for (const tool of ["line", "rectangle", "ellipse", "arrow", "text"] as const) {
+    sheets.setTool(state, tool); sheets.toggleEraser(state); assert.equal(state.tool, "eraser");
+    sheets.toggleEraser(state); assert.equal(state.tool, tool);
+  }
+  sheets.setTool(state, "ellipse"); sheets.setTool(state, "eraser"); sheets.toggleEraser(state); assert.equal(state.tool, "ellipse");
+  sheets.setTool(state, "hand"); sheets.toggleEraser(state); assert.equal(state.tool, "pen");
+  sheets.toggleEraser(state); sheets.toggleEraser(state); assert.equal(state.tool, "pen");
+});
+it("a new problem resets the remembered drawing tool to Pen", () => {
+  const { sheets, state } = fixture("practice"); sheets.observePoses(state, ["p1"], true);
+  sheets.setTool(state, "arrow"); sheets.setTool(state, "eraser"); sheets.observePoses(state, ["p1", "p2"]);
+  assert.equal(state.tool, "pen"); sheets.toggleEraser(state); sheets.toggleEraser(state); assert.equal(state.tool, "pen");
+});
+it("text entries count as ink for pending, Undo and Clear", () => {
+  const { sheets, state } = fixture(), label: Entry = { tool: "text", x: 0, y: 0, text: "x = 3", size: 18 };
+  sheets.update(state, [stroke(), label]); assert.equal(state.draft!.hasInk, true);
+  sheets.undo(state); assert.deepEqual(state.draft!.strokes, [stroke()]);
+  sheets.update(state, [label]); assert.equal(sheets.pending(state), true);
+  sheets.clear(state); assert.deepEqual(state.draft!.strokes, []); assert.equal(sheets.pending(state), false);
 });

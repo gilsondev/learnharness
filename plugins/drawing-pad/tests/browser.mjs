@@ -172,9 +172,12 @@ try {
   assert.deepEqual(await pageStyles(), stylesBefore);
   group("nested relative imports embed only used fonts without changing live CSS or dark page colors");
   const iconButtons = await run(() => [...document.querySelectorAll(".drawing-pad-tools button[aria-label]")].map(button => ({ name: button.getAttribute("aria-label"), title: button.title, text: button.textContent, svg: !!button.querySelector("svg") })));
-  for (const name of ["Pen", "Eraser", "Hand", "Undo"]) assert.deepEqual(iconButtons.find(button => button.name === name), { name, title: name, text: "", svg: true });
+  const toolNames = ["Pen", "Line", "Rectangle", "Ellipse", "Arrow", "Text", "Eraser", "Hand", "Undo"];
+  assert.deepEqual(iconButtons.map(button => button.name), toolNames);
+  for (const name of toolNames) assert.deepEqual(iconButtons.find(button => button.name === name), { name, title: name, text: "", svg: true });
+  assert.equal(await run(() => [...document.querySelectorAll(".drawing-pad-tools button")].at(-1)?.textContent), "Clear");
   assert.equal(await run(() => [...document.querySelectorAll(".drawing-pad-tools button")].find(button => button.textContent === "Clear")?.querySelector("svg") === null), true);
-  group("Pen/Eraser/Hand/Undo are accessible icon-only controls; Clear remains text");
+  group("drawing tools, Hand and Undo are accessible icon-only controls in order; Clear remains text");
 
   const toolbarLayout = await run(() => {
     const root = document.querySelector(".drawing-pad-root").getBoundingClientRect(), tools = document.querySelector(".drawing-pad-tools").getBoundingClientRect(), canvas = document.querySelector(".drawing-pad-ink"), rect = canvas.getBoundingClientRect();
@@ -234,6 +237,76 @@ try {
   await button("Undo"); assert.ok(await ink() > 0);
   await page.focus(".drawing-pad-viewport"); await page.keyboard.down("Control"); await page.keyboard.press("z"); await page.keyboard.up("Control"); assert.equal(await ink(), 0);
   group("whole-stroke erase, full erasure sends nothing, Undo and local keyboard Undo");
+
+  await button("Rectangle"); assert.equal(await selectedTool(), "Rectangle");
+  assert.equal(await run(() => document.querySelector(".drawing-pad-tools").getAttribute("aria-label")), "Drawing tools. Rectangle selected.");
+  const shapeBox = await (await page.$(".drawing-pad-ink")).boundingBox();
+  await page.mouse.move(shapeBox.x + 200, shapeBox.y + 300); await page.mouse.down(); await page.mouse.move(shapeBox.x + 202, shapeBox.y + 301); await page.mouse.up();
+  assert.equal(await ink(), 0); assert.equal((await editButtons())[0][0], true, "a drag under 4px adds no Undo entry");
+  await page.mouse.move(shapeBox.x + 200, shapeBox.y + 300); await page.mouse.down();
+  await page.mouse.move(shapeBox.x + 420, shapeBox.y + 420, { steps: 6 }); await page.mouse.move(shapeBox.x + 320, shapeBox.y + 380, { steps: 6 }); await page.mouse.up();
+  const rectangleInk = await ink(); assert.ok(rectangleInk > 100);
+  await close(); await open(); assert.equal(await ink(), rectangleInk, "the shrinking preview left no stale pixels");
+  const rectangleImage = images(await call("submit", { accept: false }));
+  assert.equal(rectangleImage.length, 1); assert.match(rectangleImage[0].data, /^iVBORw0KGgo/); assert.equal(await ink(), rectangleInk);
+  await button("Undo"); assert.equal(await ink(), 0, "one Undo removes the whole rectangle");
+  await page.mouse.move(shapeBox.x + 200, shapeBox.y + 300); await page.mouse.down();
+  await page.mouse.move(shapeBox.x + 420, shapeBox.y + 420, { steps: 6 }); await run(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
+  assert.ok(await ink() > 100, "the preview is painted while dragging");
+  await page.mouse.move(shapeBox.x + 202, shapeBox.y + 301, { steps: 6 }); await page.mouse.up();
+  assert.equal(await ink(), 0, "a drag that ends under 4px leaves no preview pixels"); assert.equal((await editButtons())[0][0], true);
+  group("Rectangle drags preview without stale pixels, discard short drags, export as ink and undo as one entry");
+
+  await button("Text"); await page.mouse.click(shapeBox.x + 200, shapeBox.y + 300);
+  assert.equal(await run(() => document.activeElement?.classList.contains("drawing-pad-text")), true);
+  await page.keyboard.type("x = 3"); await chord("e", true); assert.equal(await selectedTool(), "Text", "shortcuts do not hijack typing");
+  await page.keyboard.press("Escape"); assert.equal(await page.$(".drawing-pad-text"), null); assert.ok(await page.$("#pad"), "Escape cancels the text, not the pad");
+  assert.equal(await ink(), 0);
+  await page.mouse.click(shapeBox.x + 200, shapeBox.y + 300); await page.keyboard.type("   "); await page.keyboard.press("Enter");
+  assert.equal(await page.$(".drawing-pad-text"), null); assert.equal(await ink(), 0); assert.equal((await editButtons())[0][0], true, "blank text is discarded");
+  await page.mouse.click(shapeBox.x + 200, shapeBox.y + 300); await page.keyboard.type("x = 3"); await page.keyboard.press("Enter");
+  const textInk = await ink(); assert.ok(textInk > 20); assert.equal(await page.$(".drawing-pad-text"), null);
+  await page.mouse.click(shapeBox.x + 200, shapeBox.y + 400); await page.keyboard.type("y"); await page.mouse.click(shapeBox.x + 400, shapeBox.y + 500);
+  assert.equal(await page.$(".drawing-pad-text"), null, "clicking outside commits without placing another input"); assert.ok(await ink() > textInk);
+  await button("Undo"); assert.equal(await ink(), textInk); await button("Undo"); assert.equal(await ink(), 0);
+  group("Text places an input, commits on Enter or outside click, cancels on Escape, discards blanks and undoes per entry");
+
+  // Rows of white glyph pixels in a screen region, with no caret or focus outline.
+  const glyphRows = clip => page.screenshot({ clip, encoding: "base64" }).then(data => page.evaluate(async data => {
+    const image = new Image(); image.src = `data:image/png;base64,${data}`; await image.decode();
+    const canvas = document.createElement("canvas"); canvas.width = image.width; canvas.height = image.height;
+    const context = canvas.getContext("2d"); context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data, rows = [];
+    for (let y = 0; y < canvas.height; y++) for (let x = 0; x < canvas.width; x++) {
+      const i = (y * canvas.width + x) * 4; if (pixels[i] + pixels[i + 1] + pixels[i + 2] > 600) { rows.push(y); break; }
+    }
+    return [rows[0], rows.at(-1)];
+  }, data));
+  const textAt = { x: shapeBox.x + 40, y: shapeBox.y + 120 }, textClip = { x: textAt.x - 2, y: textAt.y - 8, width: 90, height: 36 };
+  await page.mouse.click(textAt.x, textAt.y);
+  await run(() => { const input = document.querySelector(".drawing-pad-text"); input.style.caretColor = "transparent"; input.style.outline = "none"; });
+  await page.keyboard.type("Hxg");
+  const typedRows = await glyphRows(textClip); await page.keyboard.press("Enter"); const drawnRows = await glyphRows(textClip);
+  assert.ok(typedRows[1] - typedRows[0] > 10, "typed glyphs are visible");
+  for (const index of [0, 1]) assert.ok(Math.abs(typedRows[index] - drawnRows[index]) <= 1, `typed ${typedRows} and drawn ${drawnRows} glyph rows match`);
+  await button("Undo"); assert.equal(await ink(), 0);
+  await page.mouse.click(textAt.x, textAt.y); await page.keyboard.type("a measured width label"); await page.keyboard.press("Enter");
+  await button("Eraser"); await page.mouse.move(textAt.x + 120, textAt.y - 30); await page.mouse.down();
+  await page.mouse.move(textAt.x + 120, textAt.y + 40, { steps: 4 }); await page.mouse.up();
+  assert.equal(await ink(), 0, "the eraser hits the measured text box, far from its left edge"); await button("Undo"); assert.ok(await ink() > 0);
+  await button("Undo"); assert.equal(await ink(), 0);
+  group("committed text covers the rows typed into the input, and its measured box is erasable");
+
+  await button("Text"); await page.mouse.click(textAt.x, textAt.y); await page.keyboard.type("kept");
+  await chord("d", true); await page.waitForFunction(() => !document.querySelector("#pad"));
+  await open(); assert.ok(await ink() > 0, "closing the pad commits open text"); assert.equal(await page.$(".drawing-pad-text"), null);
+  await button("Undo"); assert.equal(await ink(), 0);
+  await page.mouse.click(textAt.x, textAt.y); await page.keyboard.type("sent");
+  const textImage = images(await call("submit", { accept: false }));
+  assert.equal(textImage.length, 1, "submitting commits open text and exports it"); assert.ok(await ink() > 0);
+  assert.equal(await page.$(".drawing-pad-text"), null);
+  await button("Undo"); assert.equal(await ink(), 0); assert.equal(images(await call("submit", { accept: false })).length, 0);
+  group("closing the pad or submitting while Text is open commits the text into the sheet and the exported PNG");
 
   await button("Pen"); const beforeTouch = await ink();
   await run(() => { const canvas = document.querySelector(".drawing-pad-ink"), rect = canvas.getBoundingClientRect();
@@ -617,7 +690,9 @@ try {
   assert.equal(await selectedTool(), "Pen"); await chord("e", true); assert.equal(await selectedTool(), "Eraser");
   assert.equal(await ink(), shortcutInk); await chord("e", true, "Control"); assert.equal(await selectedTool(), "Pen");
   await button("Hand"); await chord("e", true); assert.equal(await selectedTool(), "Pen"); assert.equal(await ink(), shortcutInk);
-  group("Cmd/Ctrl+Shift+E toggles Pen/Eraser, switches Hand to Pen, and never changes drawing content");
+  await button("Arrow"); await chord("e", true); assert.equal(await selectedTool(), "Eraser"); await chord("e", true); assert.equal(await selectedTool(), "Arrow");
+  await button("Pen");
+  group("Cmd/Ctrl+Shift+E toggles any drawing tool to Eraser and back, switches Hand to Pen, and never changes drawing content");
 
   await chord("h", true); assert.equal(await selectedTool(), "Hand");
   await chord("h", true, "Control"); assert.equal(await selectedTool(), "Hand"); assert.equal(await ink(), shortcutInk);

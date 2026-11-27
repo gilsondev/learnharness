@@ -1,4 +1,4 @@
-import { strokeWidth, visibleStrokes, type Stroke } from "./strokes.ts";
+import { strokeBounds, visibleStrokes, type Entry } from "./strokes.ts";
 
 export interface Offset { x: number; y: number }
 export interface Bounds extends Offset { width: number; height: number }
@@ -19,21 +19,17 @@ export function viewOrigin(width: number, height: number, pan: Offset, reference
 export function referenceBounds(width: number, height: number): Bounds {
   return { x: -width / 2, y: -height / 2, width, height };
 }
-/** Includes round caps and each pressure-dependent segment's full painted extent. */
-export function inkBounds(history: readonly Stroke[]): Bounds | undefined {
+/** Includes round caps, each pressure-dependent segment's full painted extent and text boxes. */
+export function inkBounds(history: readonly Entry[]): Bounds | undefined {
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
-  for (const stroke of visibleStrokes(history)) {
-    for (let i = 0; i < stroke.points.length; i++) {
-      const a = stroke.points[Math.max(0, i - 1)]!, b = stroke.points[i]!;
-      const radius = strokeWidth(a, b) / 2;
-      left = Math.min(left, a.x - radius, b.x - radius); top = Math.min(top, a.y - radius, b.y - radius);
-      right = Math.max(right, a.x + radius, b.x + radius); bottom = Math.max(bottom, a.y + radius, b.y + radius);
-    }
+  for (const entry of visibleStrokes(history)) {
+    const box = strokeBounds(entry);
+    left = Math.min(left, box.left); top = Math.min(top, box.top); right = Math.max(right, box.right); bottom = Math.max(bottom, box.bottom);
   }
   return left === Infinity ? undefined : { x: left, y: top, width: right - left, height: bottom - top };
 }
 /** Independent of camera, viewport, and erased history. Reuse the existing 24px margin. */
-export function exportBounds(width: number, height: number, history: readonly Stroke[], padding = 24): Bounds | undefined {
+export function exportBounds(width: number, height: number, history: readonly Entry[], padding = 24): Bounds | undefined {
   const ink = inkBounds(history);
   if (!ink) return undefined;
   const reference = referenceBounds(width, height);

@@ -33,7 +33,7 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
   the complete content. The reference center defines the world origin; the camera
   places it bottom-center with a 24px gap. Resizing retains that bottom-center anchor
   and the saved Hand-pan offset without scaling or rewrapping the reference or ink.
-  Pen and Eraser work over the whole surface, including beyond the reference.
+  Every drawing tool and Eraser work over the whole surface, including beyond the reference.
   Blank sheets retain their centered origin.
 - **Hand** drags the view at fixed scale, moving reference and ink together. Camera
   position is retained with each held session sheet across closing/navigation/remounts.
@@ -45,12 +45,25 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
   No zoom or Redo.
 - Pen, whole-stroke Eraser, Undo, and Clear reuse the
   handwriting contribution's pressure-sensitive pen/mouse mechanics. Touch is ignored.
-  Pen, Eraser, Hand, and Undo are icon-only controls with accessible names and tooltips;
+  The toolbar order is Pen, Line, Rectangle, Ellipse, Arrow, Text, Eraser, Hand, Undo,
+  Clear. All but Clear are icon-only controls with accessible names and tooltips;
   Clear remains text. Controls form a compact top-left floating cluster, not a reserved
   toolbar row: the canvas fills the surface, and transparent gaps/padding pass pointer
   input through. Actual controls remain clickable above the ink. A held stylus eraser
-  button temporarily selects Eraser while using Pen/Eraser; Hand gestures pan rather
+  button temporarily selects Eraser while using any drawing tool; Hand gestures pan rather
   than drawing.
+- **Line**, **Rectangle**, **Ellipse** and **Arrow** draw from the drag start to the
+  pointer, with a live preview. Rectangle and Ellipse span the dragged box. Holding
+  **Shift** makes a square or circle, or snaps a line or arrow to multiples of 45°.
+  Each drag adds one ordinary pen stroke: a 3px outline (fixed pressure, even with a
+  stylus) sampled about every 4px. An arrow is a single stroke with an open V head, so
+  one Undo or one eraser contact removes all of it. Drags under 4px add nothing.
+  Shapes cannot be moved, resized or filled.
+- **Text** places a one-line input where you click. Enter or clicking anywhere else
+  adds the text (18px Source Sans 3, ink color); Escape cancels it without closing
+  the pad. Empty or whitespace-only text is discarded. Placed text cannot be edited;
+  Eraser removes a whole text entry when its path touches the text box, and Undo/Clear
+  treat it like a stroke. Theme changes recolor it with the rest of the ink.
 - Clear removes ink/undo history but keeps the displayed background. Closing/reopening
   an untouched or explicitly cleared sheet captures a fresh reference. An erased sheet
   with undo history retains its original background until cleared/reset.
@@ -96,13 +109,16 @@ and Reset work without reloading.
 | --- | --- |
 | Draw (toggle open/closed) | Cmd/Ctrl+Shift+D |
 | Undo drawing | Cmd/Ctrl+Z |
-| Toggle pen/eraser | Cmd/Ctrl+Shift+E |
+| Toggle pen/eraser (any drawing tool ↔ Eraser) | Cmd/Ctrl+Shift+E |
 | Hand (select, not toggle) | Cmd/Ctrl+Shift+H |
 
 These shortcuts are scoped to teaching/practice pages. Undo and tool switching
 additionally require a ready, open pad with drawing focus and no active gesture.
 They do not steal Undo from inputs, textareas, contenteditable areas, or other
-focused editors. Switching from Hand selects Pen; switching tools never edits ink.
+focused editors, including an open Text input. Cmd/Ctrl+Shift+E switches any drawing
+tool (Pen, Line, Rectangle, Ellipse, Arrow, Text) to Eraser and back to that tool.
+Switching from Hand selects Pen; switching tools never edits ink. Shapes and Text have
+no shortcuts of their own.
 The Hand shortcut selects Hand just like its toolbar button; pressing it again
 keeps Hand selected. Cmd/Ctrl+Shift+E returns from Hand to Pen. Native Cmd+H (Hide)
 and Cmd+E are not overridden.
@@ -194,6 +210,8 @@ npm test
 ```
 
 Unit tests cover settings, public reference projection, stroke/state/geometry logic,
+shape outlines (Shift constraints, short drags, single-stroke arrows), text entries in
+erase/bounds/Undo, the Eraser toggle,
 accepted-pose tracking, submission transformation, font parsing, frontend lifetimes
 and build-output guards. Host capabilities are mocked; these are not native host or
 hardware tests.
@@ -213,7 +231,8 @@ npm run test:browser -- --built --serve
 The fixture uses actual host Markdown/math/Mermaid and action/shortcut/Keyboard
 components. Surface shells, preference fields, submission acceptance and event
 transport remain adapters, not an installed app. It inspects canvas pixels and
-composite PNGs, export limits, camera-independent geometry, practice image suppression,
+composite PNGs, export limits, camera-independent geometry, the toolbar, Rectangle
+preview/export/Undo, Text placement/commit/cancel, practice image suppression,
 remount/cancellation cleanup, fonts, shortcuts and right-drag/pen gestures. `--built`
 loads `dist/main.js`; source-mode tests do not regenerate the bundle.
 

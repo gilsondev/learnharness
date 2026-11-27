@@ -2,7 +2,12 @@
  * See THIRD-PARTY.md. Coordinates and pressure remain in unrestricted world space. */
 export interface Point { x: number; y: number; pressure: number }
 export interface Stroke { tool: "pen" | "eraser"; points: Point[] }
-export type Tool = Stroke["tool"] | "hand";
+/** Placed text: (x, y) is the top-left of a line `size` px tall, in stroke coordinates. */
+export interface TextEntry { tool: "text"; x: number; y: number; text: string; size: number }
+/** One history item. Erasers stay in history; visible ink is pens and text. */
+export type Entry = Stroke | TextEntry;
+export type Shape = "line" | "rectangle" | "ellipse" | "arrow";
+export type Tool = Stroke["tool"] | Shape | "text" | "hand";
 
 export function strokeWidth(a: Point, b: Point): number {
   return 1.5 + 3 * (a.pressure + b.pressure) / 2;
@@ -24,12 +29,32 @@ function segmentDistanceSquared(a: Point, b: Point, c: Point, d: Point): number 
   return Math.min(pointSegmentDistanceSquared(a, c, d), pointSegmentDistanceSquared(b, c, d),
     pointSegmentDistanceSquared(c, a, b), pointSegmentDistanceSquared(d, a, b));
 }
-/* Invariant: a Stroke object and a history array are immutable once passed to
+/* Invariant: an Entry object and a history array are immutable once passed to
  * Sheets.update. The only mutable stroke is the sheet's live `active` stroke,
  * which must never reach the caches below (bounds and resolved histories). */
 export interface StrokeBounds { left: number; top: number; right: number; bottom: number }
-const bounds = new WeakMap<Stroke, StrokeBounds>();
-function measure(stroke: Stroke): StrokeBounds {
+/** Always the bundled Source Sans 3, not the Appearance reading font: committed
+ * text keeps its cached bounds and its look when that setting changes. */
+export function textFont(size: number): string {
+  const family = typeof document === "undefined" ? "" : getComputedStyle(document.documentElement).getPropertyValue("--font-sans3").trim();
+  return `${size}px ${family || "sans-serif"}`;
+}
+let textMeasure: CanvasRenderingContext2D | null | undefined;
+function textBounds(text: TextEntry): StrokeBounds {
+  textMeasure ??= typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d");
+  let width = 0, height = text.size;
+  if (textMeasure) {
+    textMeasure.font = textFont(text.size);
+    const metrics = textMeasure.measureText(text.text);
+    width = metrics.width;
+    height = Math.max(height, metrics.fontBoundingBoxAscent + metrics.fontBoundingBoxDescent);
+  }
+  const top = text.y + (text.size - height) / 2;
+  return { left: text.x, top, right: text.x + width, bottom: top + height };
+}
+const bounds = new WeakMap<Entry, StrokeBounds>();
+function measure(stroke: Entry): StrokeBounds {
+  if (stroke.tool === "text") return textBounds(stroke);
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   for (let i = 0; i < stroke.points.length; i++) {
     const a = stroke.points[Math.max(0, i - 1)]!, b = stroke.points[i]!;
@@ -39,8 +64,8 @@ function measure(stroke: Stroke): StrokeBounds {
   }
   return { left, top, right, bottom };
 }
-/** Committed strokes only. Includes each segment's half width. */
-export function strokeBounds(stroke: Stroke): StrokeBounds {
+/** Committed entries only. Includes each segment's half width. */
+export function strokeBounds(stroke: Entry): StrokeBounds {
   let cached = bounds.get(stroke);
   if (!cached) { cached = measure(stroke); bounds.set(stroke, cached); }
   return cached;
@@ -61,8 +86,9 @@ function eraserBounds(eraser: Stroke): StrokeBounds {
 // The extra margin keeps float rounding of the two comparisons from ever
 // rejecting a boundary contact.
 const CONTACT = 12 + 1e-6;
-function touchesStroke(stroke: Stroke, eraser: Stroke, pen: StrokeBounds, erase: StrokeBounds): boolean {
+function touchesStroke(stroke: Entry, eraser: Stroke, pen: StrokeBounds, erase: StrokeBounds): boolean {
   if (pen.left - CONTACT > erase.right || pen.right + CONTACT < erase.left || pen.top - CONTACT > erase.bottom || pen.bottom + CONTACT < erase.top) return false;
+  if (stroke.tool === "text") return touchesBox(pen, eraser);
   for (let i = 0; i < stroke.points.length; i++) {
     const a = stroke.points[Math.max(0, i - 1)]!, b = stroke.points[i]!;
     const radius = 12 + strokeWidth(a, b) / 2;
@@ -73,16 +99,28 @@ function touchesStroke(stroke: Stroke, eraser: Stroke, pen: StrokeBounds, erase:
   }
   return false;
 }
-/** Pens in `visible` that `eraser` does not touch; the same array object when
+/** Whether an eraser segment comes within the 12px contact radius of a box. */
+function touchesBox(box: StrokeBounds, eraser: Stroke): boolean {
+  const corner = (x: number, y: number): Point => ({ x, y, pressure: 0 });
+  const a = corner(box.left, box.top), b = corner(box.right, box.top), c = corner(box.right, box.bottom), d = corner(box.left, box.bottom);
+  for (let j = 0; j < eraser.points.length; j++) {
+    const p = eraser.points[Math.max(0, j - 1)]!, q = eraser.points[j]!;
+    if (q.x >= box.left && q.x <= box.right && q.y >= box.top && q.y <= box.bottom) return true;
+    for (const [from, to] of [[a, b], [b, c], [c, d], [d, a]] as const)
+      if (segmentDistanceSquared(from, to, p, q) <= CONTACT * CONTACT) return true;
+  }
+  return false;
+}
+/** Entries in `visible` that `eraser` does not touch; the same array object when
  * it touches none (callers use identity to skip repaints). */
-function erase(visible: readonly Stroke[], eraser: Stroke): readonly Stroke[] {
+function erase(visible: readonly Entry[], eraser: Stroke): readonly Entry[] {
   if (!visible.length) return visible;
   const area = eraserBounds(eraser), kept = visible.filter(pen => !touchesStroke(pen, eraser, strokeBounds(pen), area));
   return kept.length === visible.length ? visible : kept;
 }
-const resolved = new WeakMap<readonly Stroke[], readonly Stroke[]>();
-let last: { history: readonly Stroke[]; visible: readonly Stroke[] } | undefined;
-function extendsLast(history: readonly Stroke[]): boolean {
+const resolved = new WeakMap<readonly Entry[], readonly Entry[]>();
+let last: { history: readonly Entry[]; visible: readonly Entry[] } | undefined;
+function extendsLast(history: readonly Entry[]): boolean {
   if (!last || history.length !== last.history.length + 1) return false;
   for (let i = 0; i < last.history.length; i++) if (history[i] !== last.history[i]) return false;
   return true;
@@ -90,18 +128,18 @@ function extendsLast(history: readonly Stroke[]): boolean {
 /** Keep eraser gestures in history so undo restores complete removed strokes.
  * Memoised per history array; one appended stroke is resolved incrementally.
  * The result is shared: never mutate it. */
-export function visibleStrokes(history: readonly Stroke[]): readonly Stroke[] {
+export function visibleStrokes(history: readonly Entry[]): readonly Entry[] {
   let visible = resolved.get(history);
   if (!visible) {
     if (extendsLast(history)) {
       const stroke = history.at(-1)!;
-      visible = stroke.tool === "pen" ? stroke.points.length ? [...last!.visible, stroke] : last!.visible : erase(last!.visible, stroke);
+      visible = stroke.tool === "eraser" ? erase(last!.visible, stroke) : stroke.tool === "text" || stroke.points.length ? [...last!.visible, stroke] : last!.visible;
     } else {
       // Both arrays `erase` can return here are owned by this loop.
-      let replay: Stroke[] = [];
+      let replay: Entry[] = [];
       for (const stroke of history) {
-        if (stroke.tool === "pen" && stroke.points.length) replay.push(stroke);
-        else if (stroke.tool === "eraser") replay = erase(replay, stroke) as Stroke[];
+        if (stroke.tool === "eraser") replay = erase(replay, stroke) as Entry[];
+        else if (stroke.tool === "text" || stroke.points.length) replay.push(stroke);
       }
       visible = replay;
     }
@@ -111,13 +149,13 @@ export function visibleStrokes(history: readonly Stroke[]): readonly Stroke[] {
   return visible;
 }
 /** Visible committed strokes minus those touched by a still-growing eraser stroke. Never cached. */
-export function visibleUnderEraser(visible: readonly Stroke[], eraser: Stroke): readonly Stroke[] {
+export function visibleUnderEraser(visible: readonly Entry[], eraser: Stroke): readonly Entry[] {
   return erase(visible, eraser);
 }
-const ids = new WeakMap<Stroke, number>();
+const ids = new WeakMap<Entry, number>();
 let nextStrokeId = 0;
 /** Committed strokes are never mutated or rebuilt, so identity stands for content. */
-function strokeId(stroke: Stroke): number {
+function strokeId(stroke: Entry): number {
   let id = ids.get(stroke);
   if (id === undefined) { id = ++nextStrokeId; ids.set(stroke, id); }
   return id;
@@ -125,7 +163,7 @@ function strokeId(stroke: Stroke): number {
 /** History-only edits (or Undo back to the sent drawing) are not new image content.
  * Visible strokes are identified by object identity, not by their points: an
  * erased stroke redrawn with identical coordinates counts as changed. */
-export function inkSignature(history: readonly Stroke[], color: string): string {
+export function inkSignature(history: readonly Entry[], color: string): string {
   const visible = visibleStrokes(history);
   return visible.length ? `${color}|${visible.map(strokeId).join(",")}` : "";
 }
@@ -144,12 +182,23 @@ export function paintSegment(context: CanvasRenderingContext2D, a: Point, b: Poi
     context.moveTo(a.x, a.y); context.lineTo(b.x, b.y); context.stroke();
   }
 }
-export function paintStroke(context: CanvasRenderingContext2D, stroke: Stroke, color: string): void {
+export function paintStroke(context: CanvasRenderingContext2D, stroke: Entry, color: string): void {
+  if (stroke.tool === "text") {
+    context.globalCompositeOperation = "source-over";
+    context.fillStyle = color;
+    context.font = textFont(stroke.size);
+    // Centre the font box on [y, y + size] like the overlay input does, so
+    // committed text covers the same pixels as the text typed into it.
+    context.textBaseline = "alphabetic";
+    const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = context.measureText(stroke.text);
+    context.fillText(stroke.text, stroke.x, stroke.y + (stroke.size - ascent - descent) / 2 + ascent);
+    return;
+  }
   stroke.points.forEach((point, i) => paintSegment(context, stroke.points[Math.max(0, i - 1)]!, point, color));
 }
 /** Full repaint of already-resolved visible strokes. Leaves the world
  * transform set, so later segments can be painted on top incrementally. */
-export function paintStrokes(context: CanvasRenderingContext2D, width: number, height: number, visible: readonly Stroke[], color: string,
+export function paintStrokes(context: CanvasRenderingContext2D, width: number, height: number, visible: readonly Entry[], color: string,
   origin: { x: number; y: number } = { x: 0, y: 0 }): void {
   const canvas = context.canvas;
   context.resetTransform();
@@ -157,7 +206,7 @@ export function paintStrokes(context: CanvasRenderingContext2D, width: number, h
   context.setTransform(canvas.width / width, 0, 0, canvas.height / height, origin.x * canvas.width / width, origin.y * canvas.height / height);
   for (const stroke of visible) paintStroke(context, stroke, color);
 }
-export function paintInk(canvas: HTMLCanvasElement, width: number, height: number, strokes: readonly Stroke[], color: string,
+export function paintInk(canvas: HTMLCanvasElement, width: number, height: number, strokes: readonly Entry[], color: string,
   origin: { x: number; y: number } = { x: 0, y: 0 }): void {
   const context = canvas.getContext("2d", { willReadFrequently: true });
   if (!context) throw new Error("Could not create the drawing canvas.");

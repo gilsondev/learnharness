@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { inkSignature, liveBounds, strokeBounds, strokeWidth, visibleStrokes, visibleUnderEraser, type Point, type Stroke } from "../src/strokes.ts";
+import { inkSignature, liveBounds, strokeBounds, strokeWidth, visibleStrokes, visibleUnderEraser, type Entry, type Point, type Stroke } from "../src/strokes.ts";
 const point = (x: number, y = 0, pressure = .5): Point => ({ x, y, pressure });
 const pen = (points: Point[]): Stroke => ({ tool: "pen", points });
 const erase = (points: Point[]): Stroke => ({ tool: "eraser", points });
@@ -104,7 +104,7 @@ function randomStroke(random: () => number, tool?: Stroke["tool"]): Stroke {
 function randomHistory(random: () => number): Stroke[] {
   return Array.from({ length: Math.floor(random() * 61) }, () => randomStroke(random));
 }
-function assertSameStrokes(actual: readonly Stroke[], expected: readonly Stroke[], message?: string): void {
+function assertSameStrokes(actual: readonly Entry[], expected: readonly Entry[], message?: string): void {
   assert.equal(actual.length, expected.length, message);
   actual.forEach((stroke, index) => assert.equal(stroke, expected[index], message));
 }
@@ -173,4 +173,33 @@ it("measures committed and live bounds including each segment's half width", () 
 it("never returns the input history array", () => {
   const history = [pen([point(0)]), pen([point(50)])];
   assert.notEqual(visibleStrokes(history), history); assert.notEqual(visibleStrokes([...history]), history);
+});
+const text = (x: number, y: number, value = "ab"): Entry => ({ tool: "text", x, y, text: value, size: 18 });
+it("text entries are visible ink with a box bound and their own signature", () => {
+  const label = text(0, 0), a = pen([point(100), point(200)]);
+  assert.deepEqual(visibleStrokes([label]), [label]);
+  assert.deepEqual(visibleStrokes([a, label]), [a, label]);
+  // Width needs a canvas to measure; the browser test covers it.
+  const box = strokeBounds(label);
+  assert.deepEqual([box.left, box.top, box.bottom], [0, 0, 18]);
+  assert.notEqual(inkSignature([label], "#ffffff"), ""); assert.notEqual(inkSignature([label], "#ffffff"), inkSignature([text(0, 0)], "#ffffff"));
+});
+it("the eraser removes a whole text entry when its path comes within 12px of the text box", () => {
+  const label = text(0, 0);
+  assert.deepEqual(visibleStrokes([label, erase([point(0, 30)])]), []);
+  assert.deepEqual(visibleStrokes([label, erase([point(0, 30.01)])]), [label]);
+  assert.deepEqual(visibleStrokes([label, erase([point(-12, 9)])]), []);
+  assert.deepEqual(visibleStrokes([label, erase([point(-12.01, 9)])]), [label]);
+  assert.deepEqual(visibleStrokes([label, erase([point(0, 9)])]), [], "a contact inside the box");
+  assert.deepEqual(visibleStrokes([label, erase([point(-50, 9), point(80, 9)])]), [], "a segment crossing the box with both ends outside");
+  assert.deepEqual(visibleStrokes([label, erase([point(-50, 40), point(80, 40)])]), [label]);
+  const live: Stroke = { tool: "eraser", points: [point(0, 60)] }, visible = visibleStrokes([label]);
+  assert.equal(visibleUnderEraser(visible, live), visible);
+  live.points.push(point(0, 10)); assert.deepEqual(visibleUnderEraser(visible, live), []);
+});
+it("undoing an eraser restores the same text entry, and undoing the text removes it", () => {
+  const label = text(0, 0), history = [pen([point(100)]), label, erase([point(0, 10)])];
+  assert.equal(visibleStrokes(history).length, 1);
+  assert.equal(visibleStrokes(history.slice(0, -1))[1], label);
+  assert.deepEqual(visibleStrokes(history.slice(0, -2)), [history[0]]);
 });
