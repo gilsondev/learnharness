@@ -11,6 +11,7 @@ import type { PublishReason, SessionSheet, Sheets } from "./state.ts";
 import { appPalette } from "./theme.ts";
 
 const TEXT_SIZE = 18;
+const TEXT_PAD = 6;
 export interface MountedSheet {
   flush(): void;
   dispose(): void;
@@ -68,9 +69,16 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
       ...(icon ? { icon, iconOnly: true } : {}) }, { signal });
     buttons.push(handle); return handle;
   };
-  const tools = ([["Pen", "pen", PEN], ["Line", "line", LINE], ["Rectangle", "rectangle", RECTANGLE], ["Ellipse", "ellipse", ELLIPSE],
-    ["Arrow", "arrow", ARROW], ["Text", "text", TEXT], ["Eraser", "eraser", ERASER], ["Hand", "hand", HAND]] as const)
-    .map(([label, tool, icon]) => ({ label, tool, handle: toolButton(label, () => sheets.setTool(state, tool), icon) }));
+  const separator = () => {
+    const line = document.createElement("div"); line.className = "drawing-pad-separator"; line.setAttribute("aria-hidden", "true");
+    toolbar.append(line);
+  };
+  const tools = ([["Pen", "pen", PEN], ["Eraser", "eraser", ERASER], ["Hand", "hand", HAND], ["Line", "line", LINE],
+    ["Rectangle", "rectangle", RECTANGLE], ["Ellipse", "ellipse", ELLIPSE], ["Arrow", "arrow", ARROW], ["Text", "text", TEXT]] as const)
+    .map(([label, tool, icon]) => {
+      if (tool === "line") separator();
+      return { label, tool, handle: toolButton(label, () => sheets.setTool(state, tool), icon) };
+    });
   const commitHistory = (strokes: Entry[]) => sheets.update(state, strokes);
   const editable = () => !disposed && !signal.aborted && !preparing && !failure && !!state.draft && pointerId === undefined;
   const canUseEditingShortcuts = () => {
@@ -83,6 +91,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   const undoHistory = () => { if (canUndo()) commitHistory(state.draft!.strokes.slice(0, -1)); };
   const togglePenEraser = () => { if (editable()) sheets.toggleEraser(state); };
   const selectHand = () => { if (editable()) sheets.setTool(state, "hand"); };
+  separator();
   const undo = toolButton("Undo", undoHistory, UNDO);
   const clear = toolButton("Clear", () => { if (pointerId === undefined && state.draft) commitHistory([]); });
   const sent = new Map<PluginWidgetHandle<PluginButtonProps>, Partial<PluginButtonProps>>();
@@ -130,8 +139,11 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   };
   const positionText = () => {
     if (!text || !view || !state.draft) return;
-    text.input.style.left = `${view.origin.x + text.x}px`; text.input.style.top = `${view.origin.y + text.y - TEXT_SIZE / 2}px`;
+    text.input.style.left = `${view.origin.x + text.x - TEXT_PAD}px`; text.input.style.top = `${view.origin.y + text.y - TEXT_PAD}px`;
     text.input.style.color = state.draft.color;
+    // Past this width the input scrolls its own text, keeping the caret on screen.
+    const room = Math.max(0, view.width - (view.origin.x + text.x - TEXT_PAD) - 2); // 2px keeps the outline visible
+    text.input.style.maxWidth = `${room}px`; text.input.style.minWidth = `min(96px, ${room}px)`;
   };
   const inView = (stroke: Entry) => {
     const box = strokeBounds(stroke), left = -view!.origin.x, top = -view!.origin.y;
@@ -208,10 +220,11 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   };
   const placeText = (event: PointerEvent) => {
     const at = point(event), input = document.createElement("input");
-    input.className = "drawing-pad-text"; input.setAttribute("aria-label", "Text");
-    // A line box taller than the font, centred on the drawn line, keeps the same
-    // baseline as the canvas text without the input clipping descenders.
-    input.style.font = textFont(TEXT_SIZE); input.style.lineHeight = input.style.height = `${2 * TEXT_SIZE}px`;
+    input.className = "drawing-pad-text"; input.setAttribute("aria-label", "Text"); input.spellcheck = false;
+    for (const name of ["autocomplete", "autocorrect", "autocapitalize"]) input.setAttribute(name, "off");
+    // The box reaches TEXT_PAD past the drawn line on every side. Its line box stays
+    // centred on that line, so the baseline matches the canvas text and descenders fit.
+    input.style.font = textFont(TEXT_SIZE); input.style.padding = `0 ${TEXT_PAD}px`; input.style.lineHeight = input.style.height = `${TEXT_SIZE + 2 * TEXT_PAD}px`;
     text = { input, x: at.x, y: at.y, draftId: state.draft!.id };
     input.addEventListener("keydown", event => {
       if (event.isComposing || (event.key !== "Enter" && event.key !== "Escape")) return;

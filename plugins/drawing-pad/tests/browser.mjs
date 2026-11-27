@@ -172,12 +172,19 @@ try {
   assert.deepEqual(await pageStyles(), stylesBefore);
   group("nested relative imports embed only used fonts without changing live CSS or dark page colors");
   const iconButtons = await run(() => [...document.querySelectorAll(".drawing-pad-tools button[aria-label]")].map(button => ({ name: button.getAttribute("aria-label"), title: button.title, text: button.textContent, svg: !!button.querySelector("svg") })));
-  const toolNames = ["Pen", "Line", "Rectangle", "Ellipse", "Arrow", "Text", "Eraser", "Hand", "Undo"];
+  const toolNames = ["Pen", "Eraser", "Hand", "Line", "Rectangle", "Ellipse", "Arrow", "Text", "Undo"];
   assert.deepEqual(iconButtons.map(button => button.name), toolNames);
   for (const name of toolNames) assert.deepEqual(iconButtons.find(button => button.name === name), { name, title: name, text: "", svg: true });
   assert.equal(await run(() => [...document.querySelectorAll(".drawing-pad-tools button")].at(-1)?.textContent), "Clear");
   assert.equal(await run(() => [...document.querySelectorAll(".drawing-pad-tools button")].find(button => button.textContent === "Clear")?.querySelector("svg") === null), true);
-  group("drawing tools, Hand and Undo are accessible icon-only controls in order; Clear remains text");
+  assert.deepEqual(await run(() => [...document.querySelector(".drawing-pad-tools").children].map(child => child.classList.contains("drawing-pad-separator")
+    ? `|${child.getAttribute("aria-hidden")}` : child.querySelector("button").getAttribute("aria-label") ?? child.textContent)),
+  ["Pen", "Eraser", "Hand", "|true", "Line", "Rectangle", "Ellipse", "Arrow", "Text", "|true", "Undo", "Clear"]);
+  assert.equal(await run(() => [...document.querySelectorAll(".drawing-pad-separator")].every(line => {
+    const box = line.getBoundingClientRect();
+    return box.width === 1 && box.height === 22 && document.elementFromPoint(box.x, box.y + 11) === document.querySelector(".drawing-pad-ink");
+  })), true, "separators are 1x22 and pass pointer input through to the canvas");
+  group("tools grouped Pen/Eraser/Hand | shapes/Text | Undo/Clear with decorative separators; icon-only except Clear");
 
   const toolbarLayout = await run(() => {
     const root = document.querySelector(".drawing-pad-root").getBoundingClientRect(), tools = document.querySelector(".drawing-pad-tools").getBoundingClientRect(), canvas = document.querySelector(".drawing-pad-ink"), rect = canvas.getBoundingClientRect();
@@ -307,6 +314,35 @@ try {
   assert.equal(await page.$(".drawing-pad-text"), null);
   await button("Undo"); assert.equal(await ink(), 0); assert.equal(images(await call("submit", { accept: false })).length, 0);
   group("closing the pad or submitting while Text is open commits the text into the sheet and the exported PNG");
+
+  await button("Rectangle"); await page.mouse.move(textAt.x + 300, textAt.y + 200); await page.mouse.down();
+  await page.mouse.move(textAt.x + 500, textAt.y + 300, { steps: 4 }); await page.mouse.up();
+  const sheetPlacement = () => run(() => ({
+    scroll: [".drawing-pad-root", ".drawing-pad-viewport", ".drawing-pad-paper"].map(selector => { const box = document.querySelector(selector); return [box.scrollLeft, box.scrollTop]; }),
+    boxes: [".drawing-pad-background", ".drawing-pad-ink"].map(selector => { const box = document.querySelector(selector).getBoundingClientRect(); return [box.x, box.y]; }) }));
+  const placedBefore = await sheetPlacement(), shapeInk = await ink();
+  await button("Text"); await page.mouse.click(shapeBox.x + 400, shapeBox.y + 300); await page.keyboard.type("a long label ".repeat(16));
+  assert.ok(await run(() => document.querySelector(".drawing-pad-text").getBoundingClientRect().right <= document.querySelector(".drawing-pad-viewport").getBoundingClientRect().right),
+    "the input stops at the viewport edge and scrolls its own text");
+  assert.deepEqual(await run(() => { const input = document.querySelector(".drawing-pad-text");
+    return [input.spellcheck, ...["autocomplete", "autocorrect", "autocapitalize"].map(name => input.getAttribute(name))]; }), [false, "off", "off", "off"]);
+  assert.deepEqual(await sheetPlacement(), placedBefore, "typing never scrolls the sheet"); assert.equal(await ink(), shapeInk);
+  await page.keyboard.press("Enter"); assert.deepEqual(await sheetPlacement(), placedBefore);
+  await button("Undo"); await button("Undo"); assert.equal(await ink(), 0);
+  group("a long Text input never scrolls the sheet: reference and ink stay in place");
+
+  for (const tool of ["Pen", "Rectangle"]) for (const [closing, lose] of [["shortcut"], ["Escape"], ["shortcut", "pointercancel"], ["Escape", "lostpointercapture"]]) {
+    await run(() => document.querySelector(".drawing-pad-ink").addEventListener("pointerdown", event => { window.fixture.dragId = event.pointerId; }, { once: true }));
+    await button(tool); await page.mouse.move(shapeBox.x + 200, shapeBox.y + 300); await page.mouse.down();
+    await page.mouse.move(shapeBox.x + 320, shapeBox.y + 380, { steps: 4 });
+    if (lose) await page.evaluate(type => document.querySelector(".drawing-pad-ink").dispatchEvent(
+      new PointerEvent(type, { bubbles: true, pointerId: window.fixture.dragId, pointerType: "mouse" })), lose);
+    if (closing === "shortcut") await chord("d", true); else await close();
+    await page.waitForFunction(() => !document.querySelector("#pad")); await page.mouse.up();
+    await open(); assert.ok(await ink() > 0, `${tool} closed by ${closing} mid-drag after ${lose ?? "nothing"} keeps the unfinished ink`);
+    await button("Undo"); assert.equal(await ink(), 0);
+  }
+  group("closing mid-drag by shortcut or Escape keeps unfinished Pen and Rectangle ink alike");
 
   await button("Pen"); const beforeTouch = await ink();
   await run(() => { const canvas = document.querySelector(".drawing-pad-ink"), rect = canvas.getBoundingClientRect();

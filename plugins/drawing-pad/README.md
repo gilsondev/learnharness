@@ -45,8 +45,9 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
   No zoom or Redo.
 - Pen, whole-stroke Eraser, Undo, and Clear reuse the
   handwriting contribution's pressure-sensitive pen/mouse mechanics. Touch is ignored.
-  The toolbar order is Pen, Line, Rectangle, Ellipse, Arrow, Text, Eraser, Hand, Undo,
-  Clear. All but Clear are icon-only controls with accessible names and tooltips;
+  The toolbar groups Pen, Eraser, Hand | Line, Rectangle, Ellipse, Arrow, Text |
+  Undo, Clear, with thin decorative separators between groups. All but Clear are
+  icon-only controls with accessible names and tooltips;
   Clear remains text. Controls form a compact top-left floating cluster, not a reserved
   toolbar row: the canvas fills the surface, and transparent gaps/padding pass pointer
   input through. Actual controls remain clickable above the ink. A held stylus eraser
@@ -59,9 +60,9 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
   stylus) sampled about every 4px. An arrow is a single stroke with an open V head, so
   one Undo or one eraser contact removes all of it. Drags under 4px add nothing.
   Shapes cannot be moved, resized or filled.
-- **Text** places a one-line input where you click. Enter or clicking anywhere else
-  adds the text (18px Source Sans 3, ink color); Escape cancels it without closing
-  the pad. Empty or whitespace-only text is discarded. Placed text cannot be edited;
+- **Text** places a one-line input, in a dashed warning-colored box, where you
+  click. Enter or clicking anywhere else adds the text (18px Source Sans 3, ink
+  color); Escape cancels it without closing the pad. Empty or whitespace-only text is discarded. Placed text cannot be edited;
   Eraser removes a whole text entry when its path touches the text box, and Undo/Clear
   treat it like a stroke. Theme changes recolor it with the rest of the ink.
 - Clear removes ink/undo history but keeps the displayed background. Closing/reopening
