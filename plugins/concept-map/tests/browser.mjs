@@ -343,7 +343,18 @@ try {
   assert.equal(await page.$eval("#header .fixture-badge", node => node.textContent), "3 of 3 concepts · 4 of 4 links");
   assert.deepEqual(await page.$$eval(".lh-cmap-frame svg text.lh-cmap-small", nodes => nodes.map(node => node.textContent)),
     ["Solicita pagina de produtos ✓", "Busca os produtos ✓", "Retorna resultado ✓", "✓"]);
+  // Opposite arrows between the same boxes sit apart instead of sharing one line.
+  const middles = await page.$$eval('.lh-cmap-frame svg path.lh-cmap-ink[data-status="correct"]', paths => paths.map(path => {
+    const point = path.getPointAtLength(path.getTotalLength() / 2);
+    return [point.x, point.y];
+  }));
+  for (const [i, j] of [[0, 3], [1, 2]]) assert.ok(Math.hypot(middles[i][0] - middles[j][0], middles[i][1] - middles[j][1]) >= 12, `arrows ${i} and ${j} are apart`);
   await shot("6-real-browser-django");
+  await click(".lh-cmap-disclosure button");
+  await page.$eval(".lh-cmap-model", node => node.scrollIntoView());
+  const djangoModel = await page.$eval(".lh-cmap-model", node => { const box = node.getBoundingClientRect(); return { x: box.x, y: box.y, width: box.width, height: box.height }; });
+  await page.screenshot({ path: path.join(evidence, "6-real-browser-django-model-map.png"), clip: djangoModel });
+  await page.evaluate(() => window.scrollTo(0, 0));
 
   // Aborting the mount leaves nothing behind.
   await page.evaluate(() => window.host.controller.abort());

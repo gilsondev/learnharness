@@ -1,5 +1,5 @@
 import type { Annotation, MapNode, Point } from "./contract.ts";
-import { arrowHead, center, EDGE_FONT, edgeLabel, edgeRoute, labelSegment, NODE_FONT, textWidth, type Box } from "./layout.ts";
+import { arrowHead, center, EDGE_FONT, edgeLabel, edgeRoute, labelSegment, NODE_FONT, sideShift, textWidth, type Box } from "./layout.ts";
 
 export type Status = "correct" | "wrong" | "missing";
 export interface Scene {
@@ -72,7 +72,7 @@ export function drawScene(world: SVGGElement, scene: Scene, hidden: { node?: str
     if (status === "missing") text(world, cx, node.y + node.h + 14, "missing", { class: "lh-cmap-text lh-cmap-small", "text-anchor": "middle", "data-status": status });
   }
   scene.edges.forEach((edge, index) => {
-    const a = byId.get(edge.from), b = byId.get(edge.to), line = a && b ? edgeRoute(a, b, edge.via) : null;
+    const a = byId.get(edge.from), b = byId.get(edge.to), line = a && b ? edgeRoute(a, b, edge.via, sideShift(scene.edges, edge)) : null;
     if (!line) return;
     if (edge.status === "missing") {
       // A dashed head breaks up into dots, so only the shaft is dashed.

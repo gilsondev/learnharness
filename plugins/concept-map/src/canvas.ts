@@ -1,6 +1,6 @@
 import type { PluginButtonProps, PluginFrontendContext } from "learnharness-plugin-api";
 import type { Annotation, ConceptMap, MapNode, Point, Shape } from "./contract.ts";
-import { bounds, center, contains, edgeLabel, edgeLine, segmentDistance, snapNode, textWidth } from "./layout.ts";
+import { bounds, center, contains, edgeLabel, edgeLine, segmentDistance, sideShift, snapNode, textWidth } from "./layout.ts";
 import { arrowPath, createSvg, drawScene, LIVE_PALETTE } from "./render.ts";
 import { ARROW, ELLIPSE, ERASER, HAND, LINE, PEN, RECTANGLE, TEXT, UNDO } from "./icons.ts";
 
@@ -181,7 +181,7 @@ function mountBoard(container: HTMLElement, signal: AbortSignal, ctx: PluginFron
     const ids = new Set(nodes.map(node => node.id)), byId = new Map(map.nodes.map(node => [node.id, node]));
     const edges = map.edges.filter(edge => {
       if (!ids.has(edge.from) || !ids.has(edge.to)) return false;
-      const line = edgeLine(byId.get(edge.from)!, byId.get(edge.to)!);
+      const line = edgeLine(byId.get(edge.from)!, byId.get(edge.to)!, sideShift(map.edges, edge));
       return !line || !near(...line);
     });
     const annotations = map.annotations.filter(note => {
@@ -200,7 +200,7 @@ function mountBoard(container: HTMLElement, signal: AbortSignal, ctx: PluginFron
     if (node) return { node: node.id };
     const byId = new Map(map.nodes.map(item => [item.id, item]));
     const edge = map.edges.findIndex(item => {
-      const a = byId.get(item.from), b = byId.get(item.to), line = a && b ? edgeLine(a, b) : null;
+      const a = byId.get(item.from), b = byId.get(item.to), line = a && b ? edgeLine(a, b, sideShift(map.edges, item)) : null;
       if (!line) return false;
       const label = edgeLabel(line), middle: Point = [(line[0][0] + line[1][0]) / 2, (line[0][1] + line[1][1]) / 2];
       return Math.hypot(p[0] - middle[0], p[1] - middle[1]) <= 40 || Math.hypot(p[0] - label.x, p[1] - label.y) <= 40;
@@ -216,7 +216,7 @@ function mountBoard(container: HTMLElement, signal: AbortSignal, ctx: PluginFron
       const node = byId.get(target.node)!;
       value = node.label; [x, y] = center(node); align = "center";
     } else if ("edge" in target) {
-      const edge = map.edges[target.edge]!, line = edgeLine(byId.get(edge.from)!, byId.get(edge.to)!)!, at = edgeLabel(line);
+      const edge = map.edges[target.edge]!, line = edgeLine(byId.get(edge.from)!, byId.get(edge.to)!, sideShift(map.edges, edge))!, at = edgeLabel(line);
       value = edge.label; x = at.x; y = at.y; align = at.anchor === "middle" ? "center" : "start";
       if (at.anchor === "end") x -= 96;
     } else if ("note" in target) {

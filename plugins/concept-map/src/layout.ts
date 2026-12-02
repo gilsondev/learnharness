@@ -48,25 +48,37 @@ export function border(node: MapNode, toward: Point): Point {
   return [cx + dx * t, cy + dy * t];
 }
 
+/** 7px when an arrow runs the other way between the same boxes, so the pair reads as two arrows. */
+export const sideShift = (edges: { from: string; to: string }[], edge: { from: string; to: string }) =>
+  edges.some(other => other.from === edge.to && other.to === edge.from) ? 7 : 0;
+
+/** Moves points `shift` px to the left of travel from a to b, the side `edgeLabel` uses; opposite arrows land on opposite sides. */
+function shifted(points: Point[], a: MapNode, b: MapNode, shift: number): Point[] {
+  if (!shift) return points;
+  const [ax, ay] = center(a), [bx, by] = center(b), length = Math.hypot(bx - ax, by - ay) || 1;
+  const nx = (by - ay) / length * shift, ny = -(bx - ax) / length * shift;
+  return points.map(([x, y]): Point => [x + nx, y + ny]);
+}
+
 /** Arrow between two outlines with a 10px gap at each end; null when they overlap. */
-export function edgeLine(a: MapNode, b: MapNode): [Point, Point] | null {
+export function edgeLine(a: MapNode, b: MapNode, shift = 0): [Point, Point] | null {
   const start = border(a, center(b)), end = border(b, center(a));
   const length = Math.hypot(end[0] - start[0], end[1] - start[1]);
   const [ax, ay] = center(a), [bx, by] = center(b);
   if (length < 24 || Math.hypot(bx - ax, by - ay) <= Math.hypot(start[0] - ax, start[1] - ay)) return null;
   const ux = (end[0] - start[0]) / length, uy = (end[1] - start[1]) / length;
-  return [[start[0] + ux * 10, start[1] + uy * 10], [end[0] - ux * 10, end[1] - uy * 10]];
+  return shifted([[start[0] + ux * 10, start[1] + uy * 10], [end[0] - ux * 10, end[1] - uy * 10]], a, b, shift) as [Point, Point];
 }
 
 /** Arrow points from outline to outline, bending through `via`, with a 10px gap at each end. */
-export function edgeRoute(a: MapNode, b: MapNode, via: Point[] = []): Point[] | null {
-  if (!via.length) return edgeLine(a, b);
+export function edgeRoute(a: MapNode, b: MapNode, via: Point[] = [], shift = 0): Point[] | null {
+  if (!via.length) return edgeLine(a, b, shift);
   const step = (from: Point, to: Point): Point => {
     const length = Math.hypot(to[0] - from[0], to[1] - from[1]) || 1;
     return [from[0] + (to[0] - from[0]) / length * 10, from[1] + (to[1] - from[1]) / length * 10];
   };
   const first = via[0]!, last = via.at(-1)!;
-  return [step(border(a, first), first), ...via, step(border(b, last), last)];
+  return shifted([step(border(a, first), first), ...via, step(border(b, last), last)], a, b, shift);
 }
 
 /** The segment that carries the arrow's label: the middle one of a bent arrow. */
@@ -118,7 +130,7 @@ type RoutedEdge = { from: string; to: string; label: string; via?: Point[] };
 function routes(nodes: MapNode[], edges: RoutedEdge[]): { points: Point[]; label?: Box }[] {
   const byId = new Map(nodes.map(node => [node.id, node]));
   return edges.flatMap(edge => {
-    const a = byId.get(edge.from), b = byId.get(edge.to), points = a && b ? edgeRoute(a, b, edge.via) : null;
+    const a = byId.get(edge.from), b = byId.get(edge.to), points = a && b ? edgeRoute(a, b, edge.via, sideShift(edges, edge)) : null;
     return points ? [{ points, label: edge.label ? labelBox(labelSegment(points), edge.label) : undefined }] : [];
   });
 }

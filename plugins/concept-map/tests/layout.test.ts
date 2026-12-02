@@ -3,8 +3,8 @@ import { test } from "node:test";
 import type { MapNode } from "../src/contract.ts";
 import { gradedScene } from "../src/answered.ts";
 import { grade } from "../src/grading.ts";
-import { center, crosses, EDGE_FONT, edgeLabel, edgeLine, edgeRoute, labelBox, labelSegment, layered, placeMissing, snapNode, textWidth, type Box } from "../src/layout.ts";
-import { model, realAnswer, realModel } from "./fixtures.ts";
+import { center, crosses, EDGE_FONT, edgeLabel, edgeLine, edgeRoute, labelBox, labelSegment, layered, placeMissing, segmentDistance, sideShift, snapNode, textWidth, type Box } from "../src/layout.ts";
+import { browserAnswer, browserModel, model, realAnswer, realModel } from "./fixtures.ts";
 
 const overlap = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 // The mockup's learner layout, top-left coordinates.
@@ -59,6 +59,29 @@ test("the model map is layered top-down along arrow direction, and survives cycl
   const cycle = layered([{ id: "a", label: "A" }, { id: "b", label: "B" }], [{ from: "a", to: "b", label: "x" }, { from: "b", to: "a", label: "y" }]);
   assert.equal(cycle.nodes.length, 2);
   assert.ok(cycle.nodes.every(node => Number.isFinite(node.y)));
+});
+
+test("two arrows running opposite ways between the same boxes sit apart, each with its label on its own side", () => {
+  const check = (nodes: MapNode[], edges: { from: string; to: string; label: string; via?: [number, number][] }[]) => {
+    const byId = new Map(nodes.map(node => [node.id, node]));
+    const route = (edge: typeof edges[number]) => edgeRoute(byId.get(edge.from)!, byId.get(edge.to)!, edge.via, sideShift(edges, edge))!;
+    let pairs = 0;
+    for (const edge of edges) {
+      const back = edges.find(other => other.from === edge.to && other.to === edge.from);
+      if (!back) continue;
+      pairs++;
+      const segment = labelSegment(route(edge)), other = labelSegment(route(back));
+      const gap = Math.min(...segment.map(p => segmentDistance(p, ...other)), ...other.map(p => segmentDistance(p, ...segment)));
+      assert.ok(gap >= 12, `${edge.from}->${edge.to} is ${gap.toFixed(1)}px from its reverse`);
+      if (edge.label) assert.ok(!crosses(labelBox(segment, edge.label), other, 0), `label "${edge.label}" stays off the reverse arrow`);
+    }
+    return pairs;
+  };
+  assert.equal(check(browserAnswer.nodes, browserAnswer.edges), 4, "the real Django answer has two opposite pairs");
+  const modelMap = layered(browserModel.nodes, browserModel.edges);
+  assert.equal(check(modelMap.nodes, modelMap.edges), 4, "and so does its model map");
+  assert.equal(sideShift(browserAnswer.edges, browserAnswer.edges[0]!), 7);
+  assert.equal(sideShift(model.edges, model.edges[0]!), 0, "a one-way arrow stays on the line between the boxes");
 });
 
 test("arrows run between outlines and labels sit on the arrow's left", () => {
