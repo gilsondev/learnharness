@@ -119,6 +119,18 @@ test("real case: the reversed learner arrow stays the only arrow between its two
   assert.deepEqual(between.map(edge => [edge.from, edge.to, edge.status]), [["n2", "n3", "wrong"]]);
 });
 
+test("model map: arrow labels clear each other and every box, on the real Django and gradient maps", () => {
+  for (const payload of [browserModel, realModel]) {
+    const { nodes, edges } = layered(payload.nodes, payload.edges);
+    const byId = new Map(nodes.map(node => [node.id, node]));
+    const labels = edges.map(edge => ({ edge, box: labelBox(labelSegment(edgeRoute(byId.get(edge.from)!, byId.get(edge.to)!, edge.via, sideShift(edges, edge))!), edge.label) }));
+    for (const [i, { edge, box }] of labels.entries()) {
+      for (const node of nodes) assert.equal(overlap(box, node), false, `${edge.label} label on ${node.label}`);
+      for (const other of labels.slice(i + 1)) assert.equal(overlap(box, other.box), false, `${edge.label} label on ${other.edge.label} label`);
+    }
+  }
+});
+
 test("real case: model map arrows bend around boxes and their labels sit clear of boxes", () => {
   const { nodes, edges } = layered(realModel.nodes, realModel.edges);
   const byId = new Map(nodes.map(node => [node.id, node]));

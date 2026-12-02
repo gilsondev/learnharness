@@ -195,7 +195,22 @@ export function placeMissing(map: ConceptMap, grading: Grading): Map<string, Map
  * Top-down layers that follow arrow direction; each layer is ordered by its parents' positions.
  * An arrow that skips layers gets a slot in each layer it passes and bends through it, so it never crosses a box.
  */
-export function layered(nodes: ModelNode[], edges: ModelEdge[]): { nodes: MapNode[]; edges: (ModelEdge & { via?: Point[] })[] } {
+type Layout = { nodes: MapNode[]; edges: (ModelEdge & { via?: Point[] })[] };
+
+/** Widens the gap between boxes in a layer, 16px at a time, until no arrow label overlaps another label or a box. */
+export function layered(nodes: ModelNode[], edges: ModelEdge[]): Layout {
+  let layout = place(nodes, edges, GAP * 1.5);
+  // ponytail: one gap for every layer; size each gap on its own if wide maps get too sparse.
+  for (let gap = GAP * 1.5 + 16; gap <= GAP * 1.5 + 480 && labelsCollide(layout); gap += 16) layout = place(nodes, edges, gap);
+  return layout;
+}
+
+function labelsCollide({ nodes, edges }: Layout): boolean {
+  const labels = routes(nodes, edges).flatMap(route => route.label ? [route.label] : []);
+  return labels.some((label, i) => nodes.some(node => overlaps(label, node, 4)) || labels.slice(i + 1).some(other => overlaps(label, other, 4)));
+}
+
+function place(nodes: ModelNode[], edges: ModelEdge[], gap: number): Layout {
   const layer = new Map(nodes.map(node => [node.id, 0]));
   for (let pass = 0; pass < nodes.length; pass++) {
     for (const edge of edges) {
@@ -220,11 +235,11 @@ export function layered(nodes: ModelNode[], edges: ModelEdge[]): { nodes: MapNod
       const key = reach(i), after = members.findIndex(member => member.key > key);
       members.splice((after < 0 ? members.length : after) - Math.floor(members.filter(member => member.key === key).length / 2), 0, { edge: i, w: 120, key });
     });
-    let x = -(members.reduce((sum, member) => sum + member.w, 0) + GAP * 1.5 * (members.length - 1)) / 2;
+    let x = -(members.reduce((sum, member) => sum + member.w, 0) + gap * (members.length - 1)) / 2;
     for (const { node, edge, w } of members) {
       if (node) placed.set(node.id, { id: node.id, shape: "rectangle", x, y: row * 116, w, h: 46, label: node.label });
       else via[edge]!.push([x + w / 2, row * 116 + 23]);
-      x += w + GAP * 1.5;
+      x += w + gap;
     }
   }
   return { nodes: nodes.map(node => placed.get(node.id)!), edges: edges.map((edge, i) => via[i]!.length ? { ...edge, via: via[i] } : edge) };
