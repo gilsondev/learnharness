@@ -86,5 +86,5 @@ test("editor readiness: empty, unready without a labelled box, ready with one", 
 });
 
 test("instructions teach when a map fits, how to write ids, labels and aliases, and that notes are not graded", () => {
-  for (const pattern of [/how several ideas relate/, /short id/, /aliases/, /plain text/, /never graded/, /PNG/]) assert.match(instructions, pattern);
+  for (const pattern of [/three or more ideas relate/, /asks to be checked with concept maps/, /short id/, /aliases/, /plain text/, /never graded/, /PNG/]) assert.match(instructions, pattern);
 });
