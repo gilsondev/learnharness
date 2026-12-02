@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { grade } from "../src/grading.ts";
-import { realAnswer, realModel } from "./fixtures.ts";
+import { browserAnswer, browserModel, realAnswer, realModel } from "./fixtures.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const built = path.join(root, "dist");
@@ -337,6 +337,13 @@ try {
   const modelBox = await page.$eval(".lh-cmap-model", node => { const box = node.getBoundingClientRect(); return { x: box.x, y: box.y, width: box.width, height: box.height }; });
   await page.screenshot({ path: path.join(evidence, "5-real-model-map.png"), clip: modelBox });
   await page.evaluate(() => window.scrollTo(0, 0));
+
+  // The real manual test: arrow labels are shown as written, and an unlabelled arrow still gets its ✓.
+  await page.evaluate((map, grading, payload) => window.host.mountAnswered(map, { result: grading }, true, payload), browserAnswer, grade(browserModel, browserAnswer), browserModel);
+  assert.equal(await page.$eval("#header .fixture-badge", node => node.textContent), "3 of 3 concepts · 4 of 4 links");
+  assert.deepEqual(await page.$$eval(".lh-cmap-frame svg text.lh-cmap-small", nodes => nodes.map(node => node.textContent)),
+    ["Solicita pagina de produtos ✓", "Busca os produtos ✓", "Retorna resultado ✓", "✓"]);
+  await shot("6-real-browser-django");
 
   // Aborting the mount leaves nothing behind.
   await page.evaluate(() => window.host.controller.abort());

@@ -30,7 +30,7 @@ test("registers one teacher-only check type that grades with the real grader, an
   assert.deepEqual(calls.slice(2), ["instructions disposed", "question disposed"]);
 });
 
-test("teacher payload: nodes with ids, labels and aliases; labelled edges", () => {
+test("teacher payload: nodes with ids, labels and aliases; labelled edges without aliases", () => {
   assert.equal(question.Check(model), true);
   for (const payload of [
     { nodes: [], edges: [] },
@@ -40,6 +40,7 @@ test("teacher payload: nodes with ids, labels and aliases; labelled edges", () =
     { nodes: [{ id: "a", label: "x" }], edges: [{ from: "a", to: "a", label: " " }] },
     { nodes: [{ id: "a", label: "x", shape: "rectangle" }], edges: [] },
     { nodes: [{ id: "a", label: "x" }] },
+    { nodes: [{ id: "a", label: "x" }, { id: "b", label: "y" }], edges: [{ from: "a", to: "b", label: "is", aliases: ["has"] }] },
   ]) assert.equal(question.Check(payload), false, JSON.stringify(payload));
 });
 
@@ -49,6 +50,10 @@ test("validateQuestion requires unique ids, known edge ends and the check type",
   assert.deepEqual(validate({ nodes: [{ id: "a", label: "x" }], edges: [{ from: "a", to: "z", label: "is" }] }), ['Edge "is" refers to unknown node id "z".']);
   assert.match(validate(model, "predict")!.join(), /type "check"/);
   assert.deepEqual(validate({ nodes: [{ id: "a", label: "a" }], edges: [{ from: "a", to: "a", label: "is" }] }), ['Edge "is" points from node "a" to itself.']);
+  const two = [{ id: "a", label: "x" }, { id: "b", label: "y" }];
+  assert.deepEqual(validate({ nodes: two, edges: [{ from: "a", to: "b", label: "is" }, { from: "a", to: "b", label: "has" }] }),
+    ['Two edges point from node "a" to node "b"; arrows are graded by direction only, so keep one.']);
+  assert.deepEqual(validate({ nodes: two, edges: [{ from: "a", to: "b", label: "asks" }, { from: "b", to: "a", label: "answers" }] }), [], "one edge each way is fine");
 });
 
 test("validateQuestion refuses labels and aliases that two nodes accept, or that are empty once normalized", () => {
@@ -60,8 +65,8 @@ test("validateQuestion refuses labels and aliases that two nodes accept, or that
   assert.deepEqual(collide([{ id: "a", label: "x", aliases: ["X"] }]), [], "a node may repeat its own label");
   assert.deepEqual(collide([{ id: "a", label: "$$" }]), ['"$$" in node "a" has no text left once markup is removed.']);
   assert.match(collide([{ id: "a", label: "x", aliases: ["**"] }]).join(), /"\*\*" in node "a"/);
-  assert.deepEqual(validate({ nodes: [{ id: "a", label: "x" }, { id: "b", label: "y" }], edges: [{ from: "a", to: "b", label: "is", aliases: ["``"] }] }),
-    ['"``" in edge "is" has no text left once markup is removed.']);
+  assert.deepEqual(validate({ nodes: [{ id: "a", label: "x" }, { id: "b", label: "y" }], edges: [{ from: "a", to: "b", label: "``" }] }),
+    ['"``" in edge "``" has no text left once markup is removed.']);
 });
 
 test("answer schema accepts drawn maps and rejects malformed items", () => {
@@ -86,5 +91,5 @@ test("editor readiness: empty, unready without a labelled box, ready with one", 
 });
 
 test("instructions teach when a map fits, how to write ids, labels and aliases, and that notes are not graded", () => {
-  for (const pattern of [/three or more ideas relate/, /asks to be checked with concept maps/, /short id/, /aliases/, /plain text/, /never graded/, /PNG/]) assert.match(instructions, pattern);
+  for (const pattern of [/three or more ideas relate/, /asks to be checked with concept maps/, /short id/, /aliases/, /plain text/, /never graded/, /PNG/, /one or two words/, /whole words/, /aliases for box names only/, /label is not graded/, /arrow labels in the JSON/]) assert.match(instructions, pattern);
 });

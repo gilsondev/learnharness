@@ -21,17 +21,23 @@ is refused). The prompt is the native `question` Markdown. The payload is the mo
 
 ```json
 {
-  "nodes": [{ "id": "ghat", "label": "Minibatch estimate ĝ", "aliases": ["minibatch gradient"] },
-            { "id": "g", "label": "Full gradient g" }],
+  "nodes": [{ "id": "ghat", "label": "Estimate ĝ", "aliases": ["minibatch gradient"] },
+            { "id": "g", "label": "Gradient g" }],
   "edges": [{ "from": "ghat", "to": "g", "label": "estimates" }]
 }
 ```
 
+Only nodes take `aliases`; an edge `label` is shown on a missing arrow and never graded.
+Payloads stored with edge `aliases` still render and grade: the host checks a stored question
+against the schema saved with it, and grading ignores the field.
+
 `validateQuestion` refuses duplicate node ids, two nodes that accept the same text (label or
 alias, after normalization), labels or aliases that are empty once markup is removed, edges
-whose ends are not node ids, and edges from a node to itself.
-Registered teacher instructions explain when a map fits, how to keep it small, and that
-aliases are the only way to accept different wording.
+whose ends are not node ids, edges from a node to itself, and two edges in the same direction
+between the same nodes.
+Registered teacher instructions explain when a map fits, how to keep it small, to keep box
+labels to one or two words with aliases for box names only, that arrows are graded by ends
+and direction, and to discuss the learner's arrow labels from the answer JSON.
 
 The answer is the drawn map: `nodes` (`id`, `shape` `rectangle`/`ellipse`, top-left `x`/`y`,
 `w`/`h`, `label`), `edges` (`from`/`to` node ids, `label`) and `annotations` (pen strokes,
@@ -46,10 +52,14 @@ and the model boxes/arrows the learner did not draw:
 - Labels are compared after removing case, extra whitespace, simple TeX/Markdown markup
   (`$…$`, `\mathbf`, `**`, `` ` ``, `_`, `^`) and accents on a, e, i, o, u, c and n
   (`Variância` = `Variancia`). Other marks count: `ĝ` is not `g`, and `\hat{g}` equals `ĝ`.
-  A label matches the model label or one of its aliases. Nothing else is fuzzy.
+- A box matches a model box whose label or alias equals its label. Boxes left over then match
+  when their label contains a model label or alias as whole words (`Navegador (usuário)`
+  contains `Navegador`; `BD` is not inside `BDados`), but only when exactly one still
+  unmatched model box is hit. Nothing else is fuzzy.
 - Each model box matches at most one learner box, in drawing order. Extra boxes are wrong.
-- An arrow is correct when both ends match the model arrow's ends in the same direction and
-  its label matches. Each model arrow matches once. Other arrows are wrong.
+- An arrow is correct when both ends match the model arrow's ends in the same direction. Its
+  label is not graded: the teacher reads it in the answer JSON. Each model arrow matches
+  once. Other arrows, reversed ones included, are wrong.
 - Unmatched model boxes and arrows are reported as missing.
 
 The teacher receives the answer JSON, this result and a PNG of the map. The PNG is added by
@@ -72,7 +82,9 @@ X beside it. The question stays visible at the bottom.
   Undo covers edits made since the canvas opened.
 
 The answered view shows the learner's map with green ✓ and red ✗ marks, missing boxes in
-amber dashes beside the box they link to, and missing arrows dashed. A badge in the
+amber dashes beside the box they link to, and missing arrows dashed with the model label.
+Learner arrow labels appear as written; an arrow's mark reflects its ends and direction, and
+an unlabelled arrow shows the mark alone. A badge in the
 question heading reads `N of M concepts · A of B links` (the links part is left out when the
 model has no arrows). It is green only when every concept and link is found and nothing is
 marked ✗; otherwise it is amber. **Model map** reveals the tutor's map in top-down layers.

@@ -79,9 +79,10 @@ export function drawScene(world: SVGGElement, scene: Scene, hidden: { node?: str
       add(world, "path", { d: path(line), class: "lh-cmap-ink", "data-status": edge.status });
       add(world, "path", { d: head(line), class: "lh-cmap-ink lh-cmap-head", "data-status": edge.status });
     } else add(world, "path", { d: arrowPath(line), class: "lh-cmap-ink", "data-status": edge.status });
-    if (!edge.label || hidden.edge === index) return;
+    const label = (edge.label + (edge.status ? MARKS[edge.status] : "")).trim();
+    if (!label || hidden.edge === index) return;
     const at = edgeLabel(labelSegment(line));
-    text(world, at.x, at.y, edge.label + (edge.status ? MARKS[edge.status] : ""), { class: "lh-cmap-text lh-cmap-small", "text-anchor": at.anchor, "data-status": edge.status });
+    text(world, at.x, at.y, label, { class: "lh-cmap-text lh-cmap-small", "text-anchor": at.anchor, "data-status": edge.status });
   });
   scene.annotations.forEach((note, index) => {
     if (note.type === "stroke") add(world, "path", { d: note.points.length === 1 ? `${path(note.points)}l0 0` : path(note.points), class: "lh-cmap-ink" });

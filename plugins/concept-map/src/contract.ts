@@ -4,7 +4,7 @@ import { normalize } from "./grading.ts";
 export const QUESTION_TYPE_ID = "concept-map";
 
 export type ModelNode = { id: string; label: string; aliases?: string[] };
-export type ModelEdge = { from: string; to: string; label: string; aliases?: string[] };
+export type ModelEdge = { from: string; to: string; label: string };
 export type ConceptMapPayload = { nodes: ModelNode[]; edges: ModelEdge[] };
 
 export type Shape = "rectangle" | "ellipse";
@@ -18,13 +18,13 @@ export type Annotation =
   | { type: "text"; x: number; y: number; text: string };
 export type ConceptMap = { nodes: MapNode[]; edges: MapEdge[]; annotations: Annotation[] };
 
-export const instructions = "Prefer concept_map_question with type \"check\" when an understanding check is about how three or more ideas relate (causes, parts, dependencies, data or control flow, what changes what); keep the quiz for an isolated fact or a single step. If the learner asks to be checked with concept maps, use concept_map_question for those checks instead of the quiz. The learner draws boxes and labelled arrows on a canvas. Write the prompt in question: say what to connect and that every arrow needs a label. In payload, give the model map you expect: nodes with a short id and the concept text as label, and edges from one node id to another with a short verb phrase as label (\"estimates\", \"reduces\"), pointing in the direction the relation reads. Keep the map small: about 3 to 7 nodes and up to 8 edges. Grading is deterministic. It ignores case, spacing, accents and simple TeX, but it does not match different wording, so add aliases for each natural way a learner could name a concept or a link (synonyms, symbols, abbreviations). Write labels as plain text with Unicode such as ĝ or ≥, not TeX. After submission you receive the learner's map as JSON, per-item results (correct, wrong, missing) and a PNG of the drawing. Pen strokes, lines and loose text are the learner's notes and are never graded. Use the result as evidence about the learner's model: discuss wrong and missing links, not only the score.";
+export const instructions = "Prefer concept_map_question with type \"check\" when an understanding check is about how three or more ideas relate (causes, parts, dependencies, data or control flow, what changes what); keep the quiz for an isolated fact or a single step. If the learner asks to be checked with concept maps, use concept_map_question for those checks instead of the quiz. The learner draws boxes and labelled arrows on a canvas. Write the prompt in question: say what to connect and that every arrow needs a label. In payload, give the model map you expect: nodes with a short id and a short concept name as label (one or two words, such as \"Browser\" or \"Batch size B\"), and edges from one node id to another with a short verb phrase as label (\"estimates\", \"reduces\"), pointing in the direction the relation reads. At most one edge per direction between two nodes. Keep the map small: about 3 to 7 nodes and up to 8 edges. Grading is deterministic. A box matches a node when its text equals the node label or an alias, ignoring case, spacing, accents and simple TeX, or when it contains exactly one node's label or alias as whole words (\"Browser (user)\" matches \"Browser\"). Add aliases for box names only: synonyms, symbols, abbreviations. An arrow is graded only by its ends and direction; its label is not graded. Write labels as plain text with Unicode such as ĝ or ≥, not TeX. After submission you receive the learner's map as JSON, per-item results (correct, wrong, missing) and a PNG of the drawing. Read the learner's arrow labels in the JSON and discuss in your reply whether they state the relation correctly. Pen strokes, lines and loose text are the learner's notes and are never graded. Use the result as evidence about the learner's model: discuss wrong and missing links, not only the score.";
 
 const text = (description: string) => ({ type: "string", pattern: "\\S", description });
 const aliases = {
   type: "array",
   items: { type: "string", pattern: "\\S" },
-  description: "Other wordings that count as the same label: synonyms, symbols or abbreviations. Matching ignores only case, spacing, accents and simple TeX.",
+  description: "Other names that count as this concept: synonyms, symbols or abbreviations. A box matches when its text equals one, ignoring case, spacing, accents and simple TeX, or contains exactly one node's name as whole words.",
 };
 const number = { type: "number" };
 const point = { type: "array", items: number, minItems: 2, maxItems: 2 };
@@ -45,7 +45,7 @@ export const definition = {
           type: "object",
           properties: {
             id: text("Short unique id that edges refer to, such as \"ghat\" or \"bias\". Never shown to the learner."),
-            label: text("The concept as a learner would write it in a box, such as \"Minibatch estimate ĝ\"."),
+            label: text("Short concept name, one or two words, as a learner would write it in a box, such as \"Browser\" or \"Batch size B\"."),
             aliases,
           },
           required: ["id", "label"],
@@ -54,14 +54,13 @@ export const definition = {
       },
       edges: {
         type: "array",
-        description: "Labelled arrows of the model map. Direction matters: the arrow points from `from` to `to`.",
+        description: "Arrows of the model map, at most one per direction between two nodes. A learner arrow is graded by its ends and direction only: it points from `from` to `to`.",
         items: {
           type: "object",
           properties: {
             from: text("Node id where the arrow starts."),
             to: text("Node id the arrow points to."),
-            label: text("Short verb phrase written on the arrow, such as \"estimates\" or \"reduces\"."),
-            aliases,
+            label: text("Short verb phrase for the relation, such as \"estimates\" or \"reduces\". Shown on missing arrows; not used for grading."),
           },
           required: ["from", "to", "label"],
           additionalProperties: false,
@@ -113,7 +112,7 @@ export const definition = {
   },
   teach: {
     toolName: "concept_map_question",
-    description: "Ask the learner to draw a concept map: boxes for concepts and labelled arrows for relations. Supply the model map as payload {nodes:[{id,label,aliases?}], edges:[{from,to,label,aliases?}]}. On submission the map is graded deterministically against it, and you receive the map JSON, per-item results and a PNG.",
+    description: "Ask the learner to draw a concept map: boxes for concepts and labelled arrows for relations. Supply the model map as payload {nodes:[{id,label,aliases?}], edges:[{from,to,label}]}. On submission the boxes and arrow directions are graded deterministically against it, and you receive the map JSON, per-item results and a PNG.",
   },
   validateQuestion({ input }) {
     const { nodes, edges } = input.payload as ConceptMapPayload;
@@ -133,10 +132,14 @@ export const definition = {
         if (key) owner.set(key, node.id);
       }
     }
+    const directions = new Set<string>();
     for (const edge of edges) {
       for (const end of [edge.from, edge.to]) if (!ids.has(end)) problems.push(`Edge "${edge.label}" refers to unknown node id "${end}".`);
       if (edge.from === edge.to) problems.push(`Edge "${edge.label}" points from node "${edge.from}" to itself.`);
-      for (const text of [edge.label, ...(edge.aliases ?? [])]) blank(text, `edge "${edge.label}"`);
+      blank(edge.label, `edge "${edge.label}"`);
+      const direction = `${edge.from}\n${edge.to}`;
+      if (directions.has(direction)) problems.push(`Two edges point from node "${edge.from}" to node "${edge.to}"; arrows are graded by direction only, so keep one.`);
+      directions.add(direction);
     }
     return problems;
   },

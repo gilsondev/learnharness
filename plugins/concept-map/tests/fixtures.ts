@@ -11,10 +11,12 @@ export const model: ConceptMapPayload = {
   edges: [
     { from: "ghat", to: "g", label: "estimates" },
     { from: "ghat", to: "var", label: "has" },
-    { from: "B", to: "var", label: "shrinks", aliases: ["reduces"] },
+    { from: "B", to: "var", label: "shrinks" },
     { from: "ghat", to: "unb", label: "is" },
   ],
 };
+// Payloads stored before edge aliases were dropped still carry them; grading ignores them.
+const stored = (payload: unknown) => payload as ConceptMapPayload;
 export const box = (id: string, label: string): MapNode => ({ id, shape: "rectangle", x: 0, y: 0, w: 160, h: 46, label });
 // The learner map from the mockups: one wrong box and one wrong arrow.
 export const learner: ConceptMap = {
@@ -29,7 +31,7 @@ export const learner: ConceptMap = {
 };
 
 // A real Electron run: the learner reversed "sets size of" and left out "Compute per step".
-export const realModel: ConceptMapPayload = {
+export const realModel = stored({
   nodes: [
     { id: "full", label: "Full gradient g", aliases: ["full-batch gradient", "g", "true gradient"] },
     { id: "mb", label: "Minibatch gradient g_B", aliases: ["minibatch estimate", "g_B", "minibatch gradient", "ĝ"] },
@@ -44,7 +46,7 @@ export const realModel: ConceptMapPayload = {
     { from: "batch", to: "noise", label: "reduces", aliases: ["shrinks", "lowers", "controls", "divides"] },
     { from: "batch", to: "cost", label: "increases", aliases: ["raises", "scales", "drives"] },
   ],
-};
+});
 export const realAnswer: ConceptMap = {
   nodes: [
     { id: "n1", shape: "rectangle", x: 562, y: 160, w: 230, h: 60, label: "Full gradient g" },
@@ -67,3 +69,7 @@ export const realAnswer: ConceptMap = {
     { type: "line", from: [1092, 220], to: [1132, 280], arrow: true },
   ],
 };
+
+// A real manual test: a correct map that label matching graded 2/3 and 1/4. The payload still has the old edge aliases.
+export const browserModel = stored({"nodes": [{"id": "nav", "label": "Navegador", "aliases": ["Browser", "Cliente", "Usuário", "Navegador web", "Chrome"]}, {"id": "dj", "label": "Django", "aliases": ["Servidor Django", "Aplicação Django", "App Django", "Servidor", "Backend", "Site Django"]}, {"id": "pg", "label": "PostgreSQL", "aliases": ["Postgres", "Banco de dados", "Banco", "BD", "DB", "Banco PostgreSQL", "Postgresql"]}], "edges": [{"from": "nav", "to": "dj", "label": "envia requisição HTTP", "aliases": ["requisição HTTP", "requisição", "request", "HTTP request", "envia requisição", "faz requisição", "faz requisição HTTP", "requisita", "pede página", "pede a página", "GET", "envia GET", "HTTP", "requisicao", "envia request", "pede"]}, {"from": "dj", "to": "nav", "label": "devolve resposta HTTP", "aliases": ["resposta HTTP", "resposta", "response", "HTTP response", "devolve resposta", "envia resposta", "envia resposta HTTP", "responde", "devolve HTML", "envia HTML", "HTML", "devolve página", "envia página", "página", "retorna resposta", "retorna HTML", "retorna resposta HTTP", "retorna página"]}, {"from": "dj", "to": "pg", "label": "envia SQL", "aliases": ["SQL", "query", "consulta", "envia query", "envia consulta", "consulta SQL", "query SQL", "envia consulta SQL", "envia query SQL", "SELECT", "envia SELECT", "faz query", "faz consulta", "consulta dados", "pede dados", "busca dados", "consulta o banco"]}, {"from": "pg", "to": "dj", "label": "devolve linhas", "aliases": ["linhas", "dados", "devolve dados", "retorna dados", "retorna linhas", "resultado", "devolve resultado", "retorna resultado", "resultados", "envia dados", "envia linhas", "registros", "devolve registros", "retorna registros", "resposta", "responde", "devolve resposta"]}]});
+export const browserAnswer: ConceptMap = {"nodes": [{"id": "n1", "shape": "rectangle", "x": 94.18359375, "y": 222.9453125, "w": 191.13671875, "h": 87.96875, "label": "Navegador (usuário)"}, {"id": "n2", "shape": "rectangle", "x": 492.04296875, "y": 218.41015625, "w": 202.65234375, "h": 90.40234375, "label": "App Django"}, {"id": "n3", "shape": "rectangle", "x": 912.46484375, "y": 215.9375, "w": 191.1640625, "h": 91.78515625, "label": "PostgreSQL"}], "edges": [{"from": "n1", "to": "n2", "label": "Solicita pagina de produtos"}, {"from": "n2", "to": "n3", "label": "Busca os produtos"}, {"from": "n3", "to": "n2", "label": "Retorna resultado"}, {"from": "n2", "to": "n1", "label": ""}], "annotations": [{"type": "text", "x": 378.02734375, "y": 339.50390625, "text": "Renderiza pagina com os produtos"}, {"type": "line", "from": [404.97265625, 338.55078125], "to": [266.75390625, 297.85546875], "arrow": true}]};

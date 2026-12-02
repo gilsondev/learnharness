@@ -1,4 +1,4 @@
-import type { ConceptMap, ConceptMapPayload } from "./contract.ts";
+import type { ConceptMap, ConceptMapPayload, MapNode, ModelNode } from "./contract.ts";
 
 export interface NodeResult { id: string; label: string; status: "correct" | "wrong"; matches?: string }
 export interface EdgeResult { from: string; to: string; label: string; status: "correct" | "wrong" }
@@ -36,26 +36,40 @@ export function normalize(text: string): string {
     .trim();
 }
 
-function matches(text: string, model: { label: string; aliases?: string[] }): boolean {
-  const learner = normalize(text);
-  return learner !== "" && [model.label, ...(model.aliases ?? [])].some(candidate => normalize(candidate) === learner);
-}
+const names = (model: ModelNode) => [model.label, ...(model.aliases ?? [])].map(normalize).filter(Boolean);
+const WORD = "[\\p{L}\\p{M}\\p{N}]";
+const containsWords = (text: string, words: string) =>
+  new RegExp(`(?<!${WORD})${words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!${WORD})`, "u").test(text);
 
+/**
+ * A box matches a model node by its exact normalized label or alias first. Failing that, it matches when its label
+ * contains one model name as whole words ("Navegador (usuário)" contains "Navegador"), only if exactly one
+ * still-unmatched model node is hit. Arrow labels are not graded: an arrow is correct when its ends match and a
+ * model edge points the same way. Each model item matches once.
+ */
 export function grade(payload: ConceptMapPayload, map: ConceptMap): Grading {
   const modelOf = new Map<string, string>();
   const usedNodes = new Set<string>();
+  const free = () => payload.nodes.filter(model => !usedNodes.has(model.id));
+  const take = (node: MapNode, model: ModelNode | undefined) => { if (model) { usedNodes.add(model.id); modelOf.set(node.id, model.id); } };
+  for (const node of map.nodes) {
+    const label = normalize(node.label);
+    if (label) take(node, free().find(model => names(model).includes(label)));
+  }
+  for (const node of map.nodes) {
+    const label = normalize(node.label);
+    if (!label || modelOf.has(node.id)) continue;
+    const hits = free().filter(model => names(model).some(name => containsWords(label, name)));
+    if (hits.length === 1) take(node, hits[0]);
+  }
   const nodes = map.nodes.map((node): NodeResult => {
-    const model = payload.nodes.find(candidate => !usedNodes.has(candidate.id) && matches(node.label, candidate));
-    if (!model) return { id: node.id, label: node.label, status: "wrong" };
-    usedNodes.add(model.id);
-    modelOf.set(node.id, model.id);
-    return { id: node.id, label: node.label, status: "correct", matches: model.id };
+    const model = modelOf.get(node.id);
+    return model ? { id: node.id, label: node.label, status: "correct", matches: model } : { id: node.id, label: node.label, status: "wrong" };
   });
   const usedEdges = new Set<number>();
   const edges = map.edges.map((edge): EdgeResult => {
     const from = modelOf.get(edge.from), to = modelOf.get(edge.to);
-    const index = payload.edges.findIndex((candidate, i) => !usedEdges.has(i) && from !== undefined &&
-      candidate.from === from && candidate.to === to && matches(edge.label, candidate));
+    const index = payload.edges.findIndex((candidate, i) => !usedEdges.has(i) && from !== undefined && candidate.from === from && candidate.to === to);
     if (index >= 0) usedEdges.add(index);
     return { from: edge.from, to: edge.to, label: edge.label, status: index >= 0 ? "correct" : "wrong" };
   });
