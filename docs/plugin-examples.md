@@ -15,6 +15,7 @@ building or exercising it: plugins are trusted local code, not sandboxed extensi
 | [Coding questions](../plugins/coding-questions/README.md) | Core source reference | Teaching questions and repeated practice submissions, controlled editors, processing observations and saved-result rendering |
 | [Drawing Pad](../plugins/drawing-pad/README.md) | Core source reference | Session-context actions, shortcuts, surfaces, learner-submission image attachment and acknowledgment-aware draft consumption |
 | [Rich code blocks](../plugins/rich-code-blocks/README.md) | Core source reference | Conditional fence renderers, additive instructions, settings synchronization, local assets and bounded rendering |
+| [Concept map](../plugins/concept-map/README.md) | Core source reference | A teaching check with a deterministic backend grader, a canvas surface, a graded answered view and a type-filtered submission interceptor |
 
 Hello is the smallest place to begin. The official source projects are the primary
 substantial examples; read a route below for the extension point you need rather than
@@ -24,8 +25,8 @@ of replacing these primary examples.
 
 ## Core references are not Community packages
 
-The four IDs **`flashcards`**, **`coding-questions`**, **`drawing-pad`** and
-**`rich-code-blocks`** are reserved for app-shipped Core plugins, even when a Core
+The five IDs **`flashcards`**, **`coding-questions`**, **`drawing-pad`**,
+**`rich-code-blocks`** and **`concept-map`** are reserved for app-shipped Core plugins, even when a Core
 package is disabled, broken or missing. Their sources are included for study and
 adaptation, not installation as Community duplicates. Enable the app-supplied features
 in **Settings → Core plugins**. App updates supply Core code; writable records live
@@ -60,6 +61,7 @@ The downloaded authoring kit preserves the repository layout:
     coding-questions/
     drawing-pad/
     rich-code-blocks/
+    concept-map/
     ui-showcase/
 ```
 
@@ -73,7 +75,7 @@ install the whole kit as a plugin.
 
 ### TypeScript projects
 
-For Coding questions, Drawing Pad, Rich code blocks and UI Showcase, copy the extracted
+For Coding questions, Drawing Pad, Rich code blocks, Concept map and UI Showcase, copy the extracted
 kit's `types/` **contents** into that project's `.sdk/` **before npm dependency setup**.
 From the project's `plugins/<id>/` directory in the extracted kit:
 
@@ -286,6 +288,7 @@ behavior.
 | Coding questions | `npm run typecheck`, `npm test`, `npm run build`; `npm run test:browser` with Chrome | Unit tests launch real local Node processes. Browser host/Markdown are mocked. Native teaching harness needs a matching standalone host, Chrome and checkout macOS Electron; it is not a practice-turn check. |
 | Drawing Pad | `npm run typecheck`, `npm test`, `npm run build` | `test:browser` imports private checkout host components/assets and dependencies; the exported kit alone cannot run it. No `test:native` script. |
 | Rich code blocks | `npm run typecheck`, `npm test`, `npm run build`; `npm run test:browser` with Chrome | Browser fixture uses built bundles and real rendering libraries with a mocked host. No `test:native` script. |
+| Concept map | `npm run typecheck`, `npm test`, `npm run build`; `npm run test:browser` with Chrome | Browser fixture uses the built bundle with a mocked host and Markdown. No `test:native` script. |
 | UI Showcase | `npm run typecheck`, `npm test`, `npm run build` | Native harness needs a matching standalone host/digest, readiness flag, Chrome and Electron Node; unit UI recorders do not establish real native layout/focus. |
 
 The source export preserves tests for study; it does **not** promise all tests are

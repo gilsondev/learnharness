@@ -1,0 +1,79 @@
+import type { ConceptMap, ConceptMapPayload } from "./contract.ts";
+
+export interface NodeResult { id: string; label: string; status: "correct" | "wrong"; matches?: string }
+export interface EdgeResult { from: string; to: string; label: string; status: "correct" | "wrong" }
+export interface Grading {
+  concepts: { matched: number; total: number };
+  links: { matched: number; total: number };
+  /** Learner items in drawing order; `matches` is the model node id. */
+  nodes: NodeResult[];
+  edges: EdgeResult[];
+  /** Model items the learner did not draw; edge ends are model node ids. */
+  missingNodes: { id: string; label: string }[];
+  missingEdges: { from: string; to: string; label: string }[];
+}
+
+const ACCENTS: Record<string, string> = { hat: "\u0302", widehat: "\u0302", tilde: "\u0303", widetilde: "\u0303", bar: "\u0304", overline: "\u0304", dot: "\u0307", ddot: "\u0308", vec: "\u20d7" };
+const ACCENT = /\\(hat|widehat|tilde|widetilde|bar|overline|dot|ddot|vec)(?![a-zA-Z])\s*(?:\{([^{}]*)\}|(\\[a-zA-Z]+|[^\s\\{}]))/g;
+const FORMATTING = /\\(?:hat|widehat|tilde|widetilde|bar|overline|dot|ddot|vec|mathbf|mathrm|mathit|mathcal|mathbb|boldsymbol|textbf|textit|text|operatorname|displaystyle|left|right)(?![a-zA-Z])/g;
+
+/**
+ * Case, whitespace, simple TeX/Markdown markup and accents on a, e, i, o, u, c, n never decide a match.
+ * Other marks are meaning in math (ĝ is not g), so `\hat{g}` becomes g + U+0302 like ĝ.
+ */
+export function normalize(text: string): string {
+  return text
+    .replace(ACCENT, (_, accent: string, braced?: string, single?: string) => (braced ?? single ?? "") + ACCENTS[accent])
+    .replace(/\\[,;:! ]|~/g, " ")
+    .replace(FORMATTING, "")
+    .replace(/\\[()[\]]/g, "")
+    .replace(/\\([a-zA-Z]+)/g, "$1")
+    .replace(/[$*_`{}^]/g, "")
+    .normalize("NFKD").replace(/([aeioucnAEIOUCN])\p{M}+/gu, "$1")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .replace(/ ?([^\p{L}\p{M}\p{N} ]) ?/gu, "$1")
+    .trim();
+}
+
+function matches(text: string, model: { label: string; aliases?: string[] }): boolean {
+  const learner = normalize(text);
+  return learner !== "" && [model.label, ...(model.aliases ?? [])].some(candidate => normalize(candidate) === learner);
+}
+
+export function grade(payload: ConceptMapPayload, map: ConceptMap): Grading {
+  const modelOf = new Map<string, string>();
+  const usedNodes = new Set<string>();
+  const nodes = map.nodes.map((node): NodeResult => {
+    const model = payload.nodes.find(candidate => !usedNodes.has(candidate.id) && matches(node.label, candidate));
+    if (!model) return { id: node.id, label: node.label, status: "wrong" };
+    usedNodes.add(model.id);
+    modelOf.set(node.id, model.id);
+    return { id: node.id, label: node.label, status: "correct", matches: model.id };
+  });
+  const usedEdges = new Set<number>();
+  const edges = map.edges.map((edge): EdgeResult => {
+    const from = modelOf.get(edge.from), to = modelOf.get(edge.to);
+    const index = payload.edges.findIndex((candidate, i) => !usedEdges.has(i) && from !== undefined &&
+      candidate.from === from && candidate.to === to && matches(edge.label, candidate));
+    if (index >= 0) usedEdges.add(index);
+    return { from: edge.from, to: edge.to, label: edge.label, status: index >= 0 ? "correct" : "wrong" };
+  });
+  return {
+    concepts: { matched: usedNodes.size, total: payload.nodes.length },
+    links: { matched: usedEdges.size, total: payload.edges.length },
+    nodes,
+    edges,
+    missingNodes: payload.nodes.filter(node => !usedNodes.has(node.id)).map(({ id, label }) => ({ id, label })),
+    missingEdges: payload.edges.filter((_, i) => !usedEdges.has(i)).map(({ from, to, label }) => ({ from, to, label })),
+  };
+}
+
+/** Saved grading is frozen JSON; refuse anything that does not have this shape. */
+export function readGrading(value: unknown): Grading | null {
+  if (value === null || typeof value !== "object") return null;
+  const grading = value as Partial<Grading>;
+  const count = (c: unknown) => !!c && typeof c === "object" && typeof (c as { matched?: unknown }).matched === "number" && typeof (c as { total?: unknown }).total === "number";
+  if (!count(grading.concepts) || !count(grading.links) || ![grading.nodes, grading.edges, grading.missingNodes, grading.missingEdges].every(Array.isArray)) return null;
+  return grading as Grading;
+}

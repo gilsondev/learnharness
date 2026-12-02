@@ -1,0 +1,94 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { ConceptMap } from "../src/contract.ts";
+import { grade, normalize, readGrading } from "../src/grading.ts";
+import { box, learner, model } from "./fixtures.ts";
+
+test("normalize ignores case, whitespace, simple TeX/Markdown and accents on vowels, c and n", () => {
+  assert.equal(normalize("  Batch\n SIZE   b "), "batch size b");
+  assert.equal(normalize("Minibatch estimate ĝ"), normalize("minibatch ESTIMATE ĝ"));
+  assert.equal(normalize("Café"), "cafe");
+  assert.equal(normalize("Variancia"), normalize("Variância"));
+  assert.equal(normalize("Ação ÑANDÚ"), "acao nandu");
+  assert.notEqual(normalize("Variance of g"), normalize("Variance of ĝ"));
+  assert.notEqual(normalize("E[g] = ĝ"), normalize("E[ĝ] = g"));
+  assert.notEqual(normalize("ŷ"), normalize("y"));
+  assert.notEqual(normalize("θ̂"), normalize("θ"));
+  assert.equal(normalize("\\hat{g}"), normalize("ĝ"));
+  assert.equal(normalize("\\hat g"), normalize("ĝ"));
+  assert.equal(normalize("\\widehat{y}"), normalize("ŷ"));
+  assert.notEqual(normalize("\\hat{g}"), normalize("g"));
+  assert.equal(normalize("$E[\\hat{g}] = g$"), normalize("E[ĝ]=g"));
+  assert.equal(normalize("\\(\\mathbf{x}_i\\)"), normalize("x_i"));
+  assert.equal(normalize("**bold** `code` x^2"), normalize("bold code x²"));
+  assert.equal(normalize("\\alpha\\,decay"), "alpha decay");
+  assert.equal(normalize("a ~ b"), "a b");
+  assert.notEqual(normalize("variance"), normalize("variant"));
+  assert.notEqual(normalize("x > 0"), normalize("x < 0"));
+  assert.equal(normalize(" \n\t"), "");
+});
+
+test("the mockup map scores 4 of 5 concepts and 3 of 4 links, marking each item", () => {
+  const result = grade(model, learner);
+  assert.deepEqual(result.concepts, { matched: 4, total: 5 });
+  assert.deepEqual(result.links, { matched: 3, total: 4 });
+  assert.deepEqual(result.nodes.map(node => [node.id, node.status, node.matches]), [
+    ["a", "correct", "g"], ["b", "correct", "ghat"], ["c", "correct", "B"], ["d", "correct", "var"], ["e", "wrong", undefined],
+  ]);
+  assert.deepEqual(result.edges.map(edge => edge.status), ["correct", "correct", "correct", "wrong"]);
+  assert.deepEqual(result.missingNodes, [{ id: "unb", label: "Unbiased: E[ĝ] = g" }]);
+  assert.deepEqual(result.missingEdges, [{ from: "ghat", to: "unb", label: "is" }]);
+  assert.deepEqual(readGrading(JSON.parse(JSON.stringify(result))), result);
+});
+
+test("annotations never count, even when their text matches a model label", () => {
+  const result = grade(model, { nodes: [], edges: [], annotations: learner.annotations });
+  assert.deepEqual(result.concepts, { matched: 0, total: 5 });
+  assert.equal(result.missingNodes.length, 5);
+  assert.equal(result.missingEdges.length, 4);
+});
+
+test("aliases count for nodes and edges", () => {
+  const result = grade(model, {
+    nodes: [box("x", "MINIBATCH  gradient"), box("y", "E[\\hat g]=g")],
+    edges: [{ from: "x", to: "y", label: " IS " }],
+    annotations: [],
+  });
+  assert.deepEqual(result.nodes.map(node => node.matches), ["ghat", "unb"]);
+  assert.deepEqual(result.edges.map(edge => edge.status), ["correct"]);
+  const viaAlias = grade(model, { nodes: [box("c", "Batch size B"), box("d", "Variance of ĝ")], edges: [{ from: "c", to: "d", label: "Reduces" }], annotations: [] });
+  assert.equal(viaAlias.edges[0]!.status, "correct");
+});
+
+test("a model node matches at most one learner node; duplicates are wrong", () => {
+  const result = grade(model, { nodes: [box("1", "Batch size B"), box("2", "batch size b")], edges: [], annotations: [] });
+  assert.deepEqual(result.nodes.map(node => node.status), ["correct", "wrong"]);
+  assert.deepEqual(result.concepts, { matched: 1, total: 5 });
+});
+
+test("an edge needs both ends, the same direction and the label", () => {
+  const nodes = [box("b", "Minibatch estimate ĝ"), box("a", "Full gradient g"), box("e", "Bias")];
+  const statuses = (edges: ConceptMap["edges"]) => grade(model, { nodes, edges, annotations: [] }).edges.map(edge => edge.status);
+  assert.deepEqual(statuses([{ from: "b", to: "a", label: "estimates" }]), ["correct"]);
+  assert.deepEqual(statuses([{ from: "a", to: "b", label: "estimates" }]), ["wrong"], "reversed direction");
+  assert.deepEqual(statuses([{ from: "b", to: "a", label: "approximates" }]), ["wrong"], "wrong label");
+  assert.deepEqual(statuses([{ from: "b", to: "a", label: "" }]), ["wrong"], "unlabelled arrow");
+  assert.deepEqual(statuses([{ from: "b", to: "e", label: "estimates" }]), ["wrong"], "unmatched end");
+  assert.deepEqual(statuses([{ from: "b", to: "missing-id", label: "estimates" }]), ["wrong"], "unknown end");
+  assert.deepEqual(statuses([{ from: "b", to: "a", label: "estimates" }, { from: "b", to: "a", label: "estimates" }]), ["correct", "wrong"], "a model edge matches once");
+});
+
+test("wrong-label edge keeps the model edge missing", () => {
+  const result = grade(model, { nodes: [box("b", "Minibatch estimate ĝ"), box("a", "Full gradient g")], edges: [{ from: "b", to: "a", label: "is" }], annotations: [] });
+  assert.deepEqual(result.links, { matched: 0, total: 4 });
+  assert.ok(result.missingEdges.some(edge => edge.from === "ghat" && edge.to === "g"));
+});
+
+test("blank learner labels never match", () => {
+  const result = grade({ nodes: [{ id: "x", label: "x" }], edges: [] }, { nodes: [box("1", "  ")], edges: [], annotations: [] });
+  assert.equal(result.nodes[0]!.status, "wrong");
+});
+
+test("readGrading refuses foreign shapes", () => {
+  for (const value of [null, 1, "x", [], {}, { concepts: { matched: 1, total: 1 } }]) assert.equal(readGrading(value), null);
+});

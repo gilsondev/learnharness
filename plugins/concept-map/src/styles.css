@@ -1,0 +1,82 @@
+.lh-cmap-frame {
+  position: relative;
+  height: 360px;
+  overflow: hidden;
+  border: 1px solid var(--border, #434343);
+  border-radius: 10px;
+  background: var(--background, #141414);
+}
+.lh-cmap-frame[data-empty] { border-style: dashed; }
+.lh-cmap-frame > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.lh-cmap-frame [hidden] { display: none; }
+.lh-cmap-empty {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+  color: var(--muted-foreground, #8d8d8d);
+  font-family: var(--font-prose, system-ui, sans-serif);
+  font-size: 15px;
+}
+/* The host's dark outline button is translucent; keep the map from showing through it. */
+.lh-cmap-corner { position: absolute; top: 10px; right: 10px; border-radius: var(--radius-md, 8px); background: var(--background, #141414); }
+
+.lh-cmap-board { position: absolute; inset: 0; overflow: hidden; background: var(--background, #141414); color: var(--foreground, #e6e6e6); }
+.lh-cmap-viewport { position: absolute; inset: 0; outline: none; cursor: crosshair; }
+.lh-cmap-viewport[data-tool="hand"] { cursor: grab; }
+.lh-cmap-viewport[data-panning] { cursor: grabbing; }
+.lh-cmap-viewport[data-tool="text"] { cursor: text; }
+.lh-cmap-viewport[data-tool="eraser"] { cursor: cell; }
+.lh-cmap-viewport > svg { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; }
+.lh-cmap-preview { stroke-dasharray: 2 9; }
+.lh-cmap-tools, .lh-cmap-actions {
+  position: absolute; top: 12px; z-index: 1;
+  display: flex; gap: 6px; align-items: center;
+  pointer-events: none;
+}
+.lh-cmap-tools { left: 14px; max-width: calc(100% - 160px); overflow-x: auto; }
+/* The host's floating X (28px, 8px from the corner) sits beside Done; their centres line up. */
+.lh-cmap-actions { top: 6px; right: 56px; }
+.lh-cmap-tools > span, .lh-cmap-actions > span { flex: 0 0 auto; pointer-events: auto; }
+.lh-cmap-sep { width: 1px; height: 22px; margin: 0 4px; background: var(--border, #434343); }
+/* The host's secondary look is flatter than outline; the selected tool must stand out. */
+.lh-cmap-tools > span[data-selected] button { background: var(--accent, #2a2a2a); border: 1px solid var(--muted-foreground, #8d8d8d); }
+@media (forced-colors: active) {
+  .lh-cmap-tools > span[data-selected] button { outline: 2px solid Highlight; }
+}
+.lh-cmap-reference {
+  position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%);
+  width: min(670px, calc(100% - 32px));
+  pointer-events: none;
+}
+.lh-cmap-label {
+  color: var(--muted-foreground, #8d8d8d);
+  font: 500 11px var(--font-ui, ui-monospace, monospace);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.lh-cmap-reference-question { margin-top: 4px; font-size: 17px; font-weight: 500; }
+.lh-cmap-input {
+  position: absolute; z-index: 2; box-sizing: border-box;
+  height: 30px; padding: 0 6px; transform: translateY(-50%);
+  border: 1.5px dashed var(--lh-warning, #f59e0b); border-radius: 4px;
+  background: transparent; color: var(--foreground, #e6e6e6); caret-color: var(--lh-warning, #f59e0b);
+  font: 15px var(--font-prose, system-ui, sans-serif);
+  outline: none;
+}
+.lh-cmap-input[data-align="center"] { transform: translate(-50%, -50%); text-align: center; }
+
+.lh-cmap-prompt { margin-bottom: 0.75rem; }
+.lh-cmap-badge { display: inline-flex; }
+.lh-cmap-disclosure { margin-top: 0.75rem; }
+/* The native quiz Why button, as in Coding questions. */
+.lh-cmap-disclosure > button {
+  display: inline-block; margin: 0; padding: 0; border: 0; background: transparent;
+  color: var(--muted-foreground, #8d8d8d);
+  font: 500 12px var(--font-prose, system-ui, sans-serif);
+  cursor: pointer; transition: color 150ms;
+}
+.lh-cmap-disclosure > button:hover { color: var(--foreground, #e6e6e6); }
+.lh-cmap-disclosure > button:focus-visible { outline: 2px solid var(--ring, #8d8d8d); outline-offset: 2px; }
+.lh-cmap-model { margin-top: 0.5rem; }
+@media (prefers-reduced-motion: reduce) {
+  .lh-cmap-disclosure > button { transition: none; }
+}

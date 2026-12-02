@@ -1,0 +1,158 @@
+import type { JsonValue, PluginQuestionAnswerState, PluginQuestionTypeDefinition } from "learnharness-plugin-api";
+import { normalize } from "./grading.ts";
+
+export const QUESTION_TYPE_ID = "concept-map";
+
+export type ModelNode = { id: string; label: string; aliases?: string[] };
+export type ModelEdge = { from: string; to: string; label: string; aliases?: string[] };
+export type ConceptMapPayload = { nodes: ModelNode[]; edges: ModelEdge[] };
+
+export type Shape = "rectangle" | "ellipse";
+export type Point = [number, number];
+/** x/y is the top-left corner, in canvas pixels. */
+export type MapNode = { id: string; shape: Shape; x: number; y: number; w: number; h: number; label: string };
+export type MapEdge = { from: string; to: string; label: string };
+export type Annotation =
+  | { type: "stroke"; points: Point[] }
+  | { type: "line"; from: Point; to: Point; arrow: boolean }
+  | { type: "text"; x: number; y: number; text: string };
+export type ConceptMap = { nodes: MapNode[]; edges: MapEdge[]; annotations: Annotation[] };
+
+export const instructions = "When an understanding check asks how several ideas relate (causes, parts, dependencies, what changes what), you may use concept_map_question with type \"check\" instead of options or free text. The learner draws boxes and labelled arrows on a canvas. Write the prompt in question: say what to connect and that every arrow needs a label. In payload, give the model map you expect: nodes with a short id and the concept text as label, and edges from one node id to another with a short verb phrase as label (\"estimates\", \"reduces\"), pointing in the direction the relation reads. Keep the map small: about 3 to 7 nodes and up to 8 edges. Grading is deterministic. It ignores case, spacing, accents and simple TeX, but it does not match different wording, so add aliases for each natural way a learner could name a concept or a link (synonyms, symbols, abbreviations). Write labels as plain text with Unicode such as ĝ or ≥, not TeX. After submission you receive the learner's map as JSON, per-item results (correct, wrong, missing) and a PNG of the drawing. Pen strokes, lines and loose text are the learner's notes and are never graded. Use the result as evidence about the learner's model: discuss wrong and missing links, not only the score.";
+
+const text = (description: string) => ({ type: "string", pattern: "\\S", description });
+const aliases = {
+  type: "array",
+  items: { type: "string", pattern: "\\S" },
+  description: "Other wordings that count as the same label: synonyms, symbols or abbreviations. Matching ignores only case, spacing, accents and simple TeX.",
+};
+const number = { type: "number" };
+const point = { type: "array", items: number, minItems: 2, maxItems: 2 };
+
+export const definition = {
+  id: QUESTION_TYPE_ID,
+  label: "Concept map",
+  contractVersion: 1,
+  showThinking: true,
+  questionSchema: {
+    type: "object",
+    properties: {
+      nodes: {
+        type: "array",
+        minItems: 1,
+        description: "Concepts of the model map. The learner sees them only after submitting.",
+        items: {
+          type: "object",
+          properties: {
+            id: text("Short unique id that edges refer to, such as \"ghat\" or \"bias\". Never shown to the learner."),
+            label: text("The concept as a learner would write it in a box, such as \"Minibatch estimate ĝ\"."),
+            aliases,
+          },
+          required: ["id", "label"],
+          additionalProperties: false,
+        },
+      },
+      edges: {
+        type: "array",
+        description: "Labelled arrows of the model map. Direction matters: the arrow points from `from` to `to`.",
+        items: {
+          type: "object",
+          properties: {
+            from: text("Node id where the arrow starts."),
+            to: text("Node id the arrow points to."),
+            label: text("Short verb phrase written on the arrow, such as \"estimates\" or \"reduces\"."),
+            aliases,
+          },
+          required: ["from", "to", "label"],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ["nodes", "edges"],
+    additionalProperties: false,
+  },
+  answerSchema: {
+    type: "object",
+    properties: {
+      nodes: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            id: { type: "string", pattern: "\\S" },
+            shape: { type: "string", enum: ["rectangle", "ellipse"] },
+            x: number, y: number, w: number, h: number,
+            label: { type: "string" },
+          },
+          required: ["id", "shape", "x", "y", "w", "h", "label"],
+          additionalProperties: false,
+        },
+      },
+      edges: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: { from: { type: "string" }, to: { type: "string" }, label: { type: "string" } },
+          required: ["from", "to", "label"],
+          additionalProperties: false,
+        },
+      },
+      annotations: {
+        type: "array",
+        items: {
+          anyOf: [
+            { type: "object", properties: { type: { const: "stroke" }, points: { type: "array", items: point } }, required: ["type", "points"], additionalProperties: false },
+            { type: "object", properties: { type: { const: "line" }, from: point, to: point, arrow: { type: "boolean" } }, required: ["type", "from", "to", "arrow"], additionalProperties: false },
+            { type: "object", properties: { type: { const: "text" }, x: number, y: number, text: { type: "string" } }, required: ["type", "x", "y", "text"], additionalProperties: false },
+          ],
+        },
+      },
+    },
+    required: ["nodes", "edges", "annotations"],
+    additionalProperties: false,
+  },
+  teach: {
+    toolName: "concept_map_question",
+    description: "Ask the learner to draw a concept map: boxes for concepts and labelled arrows for relations. Supply the model map as payload {nodes:[{id,label,aliases?}], edges:[{from,to,label,aliases?}]}. On submission the map is graded deterministically against it, and you receive the map JSON, per-item results and a PNG.",
+  },
+  validateQuestion({ input }) {
+    const { nodes, edges } = input.payload as ConceptMapPayload;
+    const problems: string[] = [];
+    if (input.type === "predict") problems.push("A concept map is an understanding check: pose it with type \"check\".");
+    const ids = new Set<string>();
+    // Matching is greedy, so two model nodes that accept the same text could swap and misgrade a correct map.
+    const owner = new Map<string, string>();
+    const blank = (text: string, item: string) => { if (!normalize(text)) problems.push(`"${text}" in ${item} has no text left once markup is removed.`); };
+    for (const node of nodes) {
+      if (ids.has(node.id)) problems.push(`Node id "${node.id}" is used more than once.`);
+      ids.add(node.id);
+      for (const text of [node.label, ...(node.aliases ?? [])]) {
+        blank(text, `node "${node.id}"`);
+        const key = normalize(text), other = owner.get(key);
+        if (key && other !== undefined && other !== node.id) problems.push(`Nodes "${other}" and "${node.id}" both accept "${text}"; make their labels and aliases distinct.`);
+        if (key) owner.set(key, node.id);
+      }
+    }
+    for (const edge of edges) {
+      for (const end of [edge.from, edge.to]) if (!ids.has(end)) problems.push(`Edge "${edge.label}" refers to unknown node id "${end}".`);
+      if (edge.from === edge.to) problems.push(`Edge "${edge.label}" points from node "${edge.from}" to itself.`);
+      for (const text of [edge.label, ...(edge.aliases ?? [])]) blank(text, `edge "${edge.label}"`);
+    }
+    return problems;
+  },
+} satisfies PluginQuestionTypeDefinition;
+
+/** Empty only when nothing is drawn; Submit needs at least one labelled box. */
+export function answerState(map: ConceptMap): PluginQuestionAnswerState {
+  if (!map.nodes.length && !map.edges.length && !map.annotations.length) return { status: "empty" };
+  return { status: map.nodes.some(node => /\S/.test(node.label)) ? "ready" : "unready", value: map as unknown as JsonValue };
+}
+
+export function readMap(value: unknown): ConceptMap {
+  const map = value !== null && typeof value === "object" && !Array.isArray(value) ? value as Partial<ConceptMap> : {};
+  return {
+    nodes: Array.isArray(map.nodes) ? map.nodes : [],
+    edges: Array.isArray(map.edges) ? map.edges : [],
+    annotations: Array.isArray(map.annotations) ? map.annotations : [],
+  };
+}
