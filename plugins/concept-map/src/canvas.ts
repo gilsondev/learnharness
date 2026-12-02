@@ -1,6 +1,6 @@
 import type { PluginButtonProps, PluginFrontendContext } from "learnharness-plugin-api";
 import type { Annotation, ConceptMap, MapNode, Point, Shape } from "./contract.ts";
-import { bounds, center, contains, edgeLabel, edgeLine, segmentDistance, sideShift, snapNode, textWidth } from "./layout.ts";
+import { bounds, center, contains, edgeLabel, edgeRoutes, labelBox, nearestEdge, segmentDistance, snapNode, textWidth } from "./layout.ts";
 import { arrowPath, createSvg, drawScene, LIVE_PALETTE } from "./render.ts";
 import { ARROW, ELLIPSE, ERASER, HAND, LINE, PEN, RECTANGLE, TEXT, UNDO } from "./icons.ts";
 
@@ -9,7 +9,8 @@ type Gesture =
   | { kind: "draw"; tool: "pen" | "line" | "arrow" | "rectangle" | "ellipse"; points: Point[] }
   | { kind: "erase"; before: ConceptMap; last: Point }
   | { kind: "pan"; x: number; y: number; pan: Point }
-  | { kind: "move"; id: string; before: ConceptMap; from: Point; origin: Point };
+  | { kind: "move"; id: string; before: ConceptMap; from: Point; origin: Point }
+  | { kind: "note"; index: number; before: ConceptMap; from: Point; origin: Point };
 type Target = { node: string } | { edge: number } | { note: number } | { at: Point };
 
 const TOOLS: [string, Tool, string][] = [["Pen", "pen", PEN], ["Eraser", "eraser", ERASER], ["Hand", "hand", HAND],
@@ -55,6 +56,8 @@ function mountBoard(container: HTMLElement, signal: AbortSignal, ctx: PluginFron
   const document = container.ownerDocument;
   let map = options.map, history: ConceptMap[] = [], tool: Tool = "rectangle", pan: Point = [0, 0];
   let gesture: Gesture | undefined, pointerId: number | undefined, editing: { target: Target; input: HTMLInputElement } | undefined;
+  /** The arrow that Text would label, or that a dragged text would become the label of. */
+  let hot: number | undefined;
 
   const root = document.createElement("div");
   root.className = "lh-cmap-board";
@@ -95,7 +98,7 @@ function mountBoard(container: HTMLElement, signal: AbortSignal, ctx: PluginFron
   const separator = () => { const line = document.createElement("span"); line.className = "lh-cmap-sep"; toolbar.append(line); };
   const toolButtons = TOOLS.map(([label, id, icon]) => {
     if (id === "line") separator();
-    return { id, label, ...button(toolbar, { label, title: label, icon, iconOnly: true, size: "icon-sm", variant: "outline", onClick: () => { tool = id; renderChrome(); } }) };
+    return { id, label, ...button(toolbar, { label, title: label, icon, iconOnly: true, size: "icon-sm", variant: "outline", onClick: () => { tool = id; hot = undefined; render(); renderChrome(); } }) };
   });
   separator();
   const undo = button(toolbar, { label: "Undo", title: "Undo", icon: UNDO, iconOnly: true, size: "icon-sm", variant: "outline", onClick: () => {
@@ -126,7 +129,7 @@ function mountBoard(container: HTMLElement, signal: AbortSignal, ctx: PluginFron
   }
   function render(): void {
     world.setAttribute("transform", `translate(${pan[0]} ${pan[1]})`);
-    drawScene(world, map, editing && !("at" in editing.target) ? editing.target : {});
+    drawScene(world, map, editing && !("at" in editing.target) ? editing.target : {}, hot);
     const live = gesture?.kind === "draw" ? draft(gesture) : undefined;
     preview.setAttribute("d", live ?? "");
     preview.setAttribute("transform", `translate(${pan[0]} ${pan[1]})`);
@@ -141,6 +144,15 @@ function mountBoard(container: HTMLElement, signal: AbortSignal, ctx: PluginFron
     return [event.clientX - rect.left - pan[0], event.clientY - rect.top - pan[1]];
   };
   const nodeAt = (p: Point) => map.nodes.findLast(node => contains(node, p));
+  const noteAt = (p: Point) => map.annotations.findLastIndex(item => item.type === "text" && p[0] >= item.x - 4 && p[0] <= item.x + textWidth(item.text) + 4 && Math.abs(p[1] - item.y) <= 12);
+  const routes = () => edgeRoutes(map.nodes, map.edges);
+  const labelAt = (p: Point) => {
+    const all = routes();
+    return map.edges.findIndex((edge, i) => {
+      const box = edge.label && all[i] ? labelBox(all[i].label, edge.label) : undefined;
+      return !!box && p[0] >= box.x - 4 && p[0] <= box.x + box.w + 4 && p[1] >= box.y - 4 && p[1] <= box.y + box.h + 4;
+    });
+  };
   const box = (shape: Shape, [a, b]: [Point, Point]): MapNode => {
     const small = Math.abs(b[0] - a[0]) < 8 && Math.abs(b[1] - a[1]) < 8;
     const [w, h] = small ? [180, shape === "ellipse" ? 56 : 48] : [Math.max(24, Math.abs(b[0] - a[0])), Math.max(24, Math.abs(b[1] - a[1]))];
@@ -178,12 +190,9 @@ function mountBoard(container: HTMLElement, signal: AbortSignal, ctx: PluginFron
     const samples = Array.from({ length: steps + 1 }, (_, i): Point => [from[0] + (to[0] - from[0]) * i / steps, from[1] + (to[1] - from[1]) * i / steps]);
     const near = (a: Point, b: Point) => samples.some(p => segmentDistance(p, a, b) <= ERASE_RADIUS);
     const nodes = map.nodes.filter(node => !samples.some(p => contains(node, p)));
-    const ids = new Set(nodes.map(node => node.id)), byId = new Map(map.nodes.map(node => [node.id, node]));
-    const edges = map.edges.filter(edge => {
-      if (!ids.has(edge.from) || !ids.has(edge.to)) return false;
-      const line = edgeLine(byId.get(edge.from)!, byId.get(edge.to)!, sideShift(map.edges, edge));
-      return !line || !near(...line);
-    });
+    const ids = new Set(nodes.map(node => node.id)), all = routes();
+    const edges = map.edges.filter((edge, i) => ids.has(edge.from) && ids.has(edge.to) &&
+      !all[i]?.points.some((p, k) => k > 0 && near(all[i]!.points[k - 1]!, p)));
     const annotations = map.annotations.filter(note => {
       if (note.type === "line") return !near(note.from, note.to);
       if (note.type === "stroke") return !note.points.some((p, i) => near(note.points[Math.max(0, i - 1)]!, p));
@@ -195,19 +204,17 @@ function mountBoard(container: HTMLElement, signal: AbortSignal, ctx: PluginFron
     }
   }
 
+  /** Inside a box labels the box; on a note edits it; within 40px of an arrow's path labels the arrow. */
   function targetAt(p: Point): Target {
     const node = nodeAt(p);
     if (node) return { node: node.id };
-    const byId = new Map(map.nodes.map(item => [item.id, item]));
-    const edge = map.edges.findIndex(item => {
-      const a = byId.get(item.from), b = byId.get(item.to), line = a && b ? edgeLine(a, b, sideShift(map.edges, item)) : null;
-      if (!line) return false;
-      const label = edgeLabel(line), middle: Point = [(line[0][0] + line[1][0]) / 2, (line[0][1] + line[1][1]) / 2];
-      return Math.hypot(p[0] - middle[0], p[1] - middle[1]) <= 40 || Math.hypot(p[0] - label.x, p[1] - label.y) <= 40;
-    });
-    if (edge >= 0) return { edge };
-    const note = map.annotations.findLastIndex(item => item.type === "text" && p[0] >= item.x - 4 && p[0] <= item.x + textWidth(item.text) + 4 && Math.abs(p[1] - item.y) <= 12);
-    return note >= 0 ? { note } : { at: p };
+    const note = noteAt(p);
+    if (note >= 0) return { note };
+    const edge = nearestEdge(routes(), p);
+    return edge >= 0 ? { edge } : { at: p };
+  }
+  function setHot(next: number | undefined): void {
+    if (next !== hot) { hot = next; render(); }
   }
   function startEditing(target: Target): void {
     const byId = new Map(map.nodes.map(node => [node.id, node]));
@@ -216,7 +223,7 @@ function mountBoard(container: HTMLElement, signal: AbortSignal, ctx: PluginFron
       const node = byId.get(target.node)!;
       value = node.label; [x, y] = center(node); align = "center";
     } else if ("edge" in target) {
-      const edge = map.edges[target.edge]!, line = edgeLine(byId.get(edge.from)!, byId.get(edge.to)!, sideShift(map.edges, edge))!, at = edgeLabel(line);
+      const edge = map.edges[target.edge]!, at = edgeLabel(routes()[target.edge]!.label);
       value = edge.label; x = at.x; y = at.y; align = at.anchor === "middle" ? "center" : "start";
       if (at.anchor === "end") x -= 96;
     } else if ("note" in target) {
@@ -242,6 +249,7 @@ function mountBoard(container: HTMLElement, signal: AbortSignal, ctx: PluginFron
     });
     input.addEventListener("blur", () => finishEditing(true));
     editing = { target, input };
+    hot = undefined;
     viewport.append(input);
     render();
     input.focus();
@@ -276,14 +284,31 @@ function mountBoard(container: HTMLElement, signal: AbortSignal, ctx: PluginFron
     pointerId = event.pointerId;
     svg.setPointerCapture(event.pointerId);
     if (tool === "hand") {
-      const node = nodeAt(p);
-      gesture = node ? { kind: "move", id: node.id, before: map, from: p, origin: [node.x, node.y] } : { kind: "pan", x: event.clientX, y: event.clientY, pan };
+      const node = nodeAt(p), before = map;
+      let note = node ? -1 : noteAt(p);
+      const label = node || note >= 0 ? -1 : labelAt(p);
+      if (label >= 0) {
+        // A dragged label leaves its arrow as loose text; dropped on an unlabelled arrow it labels that one.
+        const text = map.edges[label]!.label, at = edgeLabel(routes()[label]!.label), w = textWidth(text);
+        const x = at.anchor === "start" ? at.x : at.anchor === "end" ? at.x - w : at.x - w / 2;
+        map = { ...map, edges: map.edges.map((edge, i) => i === label ? { ...edge, label: "" } : edge), annotations: [...map.annotations, { type: "text", x, y: at.y, text }] };
+        note = map.annotations.length - 1;
+      }
+      const loose = map.annotations[note];
+      gesture = node ? { kind: "move", id: node.id, before, from: p, origin: [node.x, node.y] }
+        : loose?.type === "text" ? { kind: "note", index: note, before, from: p, origin: [loose.x, loose.y] }
+        : { kind: "pan", x: event.clientX, y: event.clientY, pan };
     } else if (tool === "eraser") { gesture = { kind: "erase", before: map, last: p }; erase(p, p); }
     else gesture = { kind: "draw", tool, points: [p] };
     renderChrome();
     render();
   };
   const move = (event: PointerEvent) => {
+    if (!gesture && pointerId === undefined) {
+      const target = tool === "text" && !editing ? targetAt(point(event)) : undefined;
+      setHot(target && "edge" in target ? target.edge : undefined);
+      return;
+    }
     if (event.pointerId !== pointerId || !gesture) return;
     if (gesture.kind === "pan") pan = [gesture.pan[0] + event.clientX - gesture.x, gesture.pan[1] + event.clientY - gesture.y];
     else {
@@ -292,6 +317,11 @@ function mountBoard(container: HTMLElement, signal: AbortSignal, ctx: PluginFron
       if (gesture.kind === "move") {
         const { id, from, origin } = gesture;
         map = { ...map, nodes: map.nodes.map(node => node.id === id ? { ...node, x: origin[0] + p[0] - from[0], y: origin[1] + p[1] - from[1] } : node) };
+      } else if (gesture.kind === "note") {
+        const { index, from, origin } = gesture;
+        map = { ...map, annotations: map.annotations.map((note, i) => i === index ? { ...note, x: origin[0] + p[0] - from[0], y: origin[1] + p[1] - from[1] } : note) };
+        const target = nearestEdge(routes(), p, 40, i => !map.edges[i]!.label);
+        hot = target >= 0 ? target : undefined;
       } else if (gesture.tool === "pen") gesture.points.push(p);
       else gesture.points = [gesture.points[0]!, p];
     }
@@ -307,6 +337,16 @@ function mountBoard(container: HTMLElement, signal: AbortSignal, ctx: PluginFron
       const after = map;
       map = done.before;
       commit(after, done.before);
+    } else if (done?.kind === "note") {
+      let after = map;
+      const note = after.annotations[done.index] as Extract<Annotation, { type: "text" }>;
+      if (hot !== undefined && event.type === "pointerup") {
+        const edge = hot;
+        after = { ...after, edges: after.edges.map((item, i) => i === edge ? { ...item, label: note.text } : item), annotations: after.annotations.filter((_, i) => i !== done.index) };
+      }
+      hot = undefined;
+      map = done.before;
+      if (JSON.stringify(after) !== JSON.stringify(done.before)) commit(after, done.before);
     }
     render();
     renderChrome();
@@ -314,6 +354,7 @@ function mountBoard(container: HTMLElement, signal: AbortSignal, ctx: PluginFron
   svg.addEventListener("pointerdown", down, { signal });
   svg.addEventListener("pointermove", move, { signal });
   for (const name of ["pointerup", "pointercancel"] as const) svg.addEventListener(name, up, { signal });
+  svg.addEventListener("pointerleave", () => { if (!gesture) setHot(undefined); }, { signal });
 
   const content = bounds(map);
   if (content) {

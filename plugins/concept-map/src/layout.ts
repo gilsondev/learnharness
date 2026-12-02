@@ -4,7 +4,7 @@ import type { Grading } from "./grading.ts";
 export interface Box { x: number; y: number; w: number; h: number }
 export const NODE_FONT = 15;
 export const EDGE_FONT = 13;
-const GAP = 32;
+const GAP = 32, PAIR_GAP = 120;
 
 export const center = (box: Box): Point => [box.x + box.w / 2, box.y + box.h / 2];
 /** Rough Source Sans 3 advance; layout only needs to avoid overlaps, not to be exact. */
@@ -48,37 +48,128 @@ export function border(node: MapNode, toward: Point): Point {
   return [cx + dx * t, cy + dy * t];
 }
 
-/** 7px when an arrow runs the other way between the same boxes, so the pair reads as two arrows. */
-export const sideShift = (edges: { from: string; to: string }[], edge: { from: string; to: string }) =>
-  edges.some(other => other.from === edge.to && other.to === edge.from) ? 7 : 0;
-
-/** Moves points `shift` px to the left of travel from a to b, the side `edgeLabel` uses; opposite arrows land on opposite sides. */
-function shifted(points: Point[], a: MapNode, b: MapNode, shift: number): Point[] {
-  if (!shift) return points;
+/** Unit vector to the left of travel from a to b, the side `edgeLabel` uses. */
+function left(a: MapNode, b: MapNode): Point {
   const [ax, ay] = center(a), [bx, by] = center(b), length = Math.hypot(bx - ax, by - ay) || 1;
-  const nx = (by - ay) / length * shift, ny = -(bx - ax) / length * shift;
-  return points.map(([x, y]): Point => [x + nx, y + ny]);
+  return [(by - ay) / length, -(bx - ax) / length];
 }
 
 /** Arrow between two outlines with a 10px gap at each end; null when they overlap. */
-export function edgeLine(a: MapNode, b: MapNode, shift = 0): [Point, Point] | null {
+export function edgeLine(a: MapNode, b: MapNode): [Point, Point] | null {
   const start = border(a, center(b)), end = border(b, center(a));
   const length = Math.hypot(end[0] - start[0], end[1] - start[1]);
   const [ax, ay] = center(a), [bx, by] = center(b);
   if (length < 24 || Math.hypot(bx - ax, by - ay) <= Math.hypot(start[0] - ax, start[1] - ay)) return null;
   const ux = (end[0] - start[0]) / length, uy = (end[1] - start[1]) / length;
-  return shifted([[start[0] + ux * 10, start[1] + uy * 10], [end[0] - ux * 10, end[1] - uy * 10]], a, b, shift) as [Point, Point];
+  return [[start[0] + ux * 10, start[1] + uy * 10], [end[0] - ux * 10, end[1] - uy * 10]];
+}
+
+/** A curve from outline to outline whose middle sits `bend` px to the left of the straight arrow. */
+function curve(a: MapNode, b: MapNode, bend: number): Point[] | null {
+  const line = edgeLine(a, b);
+  if (!line || !bend) return line;
+  const [nx, ny] = left(a, b), [ax, ay] = center(a), [bx, by] = center(b);
+  const lateral = ([x, y]: Point) => (x - ax) * nx + (y - ay) * ny;
+  let control: Point = [(ax + bx) / 2 + nx * bend * 2, (ay + by) / 2 + ny * bend * 2], start = control, end = control;
+  const gap = (from: Point): Point => {
+    const length = Math.hypot(control[0] - from[0], control[1] - from[1]) || 1;
+    return [from[0] + (control[0] - from[0]) / length * 10, from[1] + (control[1] - from[1]) / length * 10];
+  };
+  // The ends leave the boxes toward the control point, off the straight line; pull the control in so the middle sits `bend` px out.
+  for (let pass = 0; pass < 2; pass++) {
+    start = gap(border(a, control)); end = gap(border(b, control));
+    const out = 2 * bend - (lateral(start) + lateral(end)) / 2;
+    control = [(ax + bx) / 2 + nx * out, (ay + by) / 2 + ny * out];
+  }
+  return Array.from({ length: 17 }, (_, i): Point => {
+    const t = i / 16, u = 1 - t;
+    return [u * u * start[0] + 2 * u * t * control[0] + t * t * end[0], u * u * start[1] + 2 * u * t * control[1] + t * t * end[1]];
+  });
+}
+
+const segmentsOf = (points: Point[]) => points.slice(1).map((point, i): [Point, Point] => [points[i]!, point]);
+const PARALLEL = 48, FAN = 60;
+
+/** The drawn path of an arrow, and its label segment oriented so the label sits on the outside of its bend (`flip`). */
+export interface Route { points: Point[]; label: [Point, Point]; flip: boolean }
+
+/** A short piece of the path at `t` (0 to 1) of its length, pointing along it. */
+function segmentAt(points: Point[], t: number): [Point, Point] {
+  const segments = segmentsOf(points), lengths = segments.map(([a, b]) => Math.hypot(b[0] - a[0], b[1] - a[1]));
+  let rest = t * lengths.reduce((sum, length) => sum + length, 0), i = 0;
+  while (i < segments.length - 1 && rest > lengths[i]!) rest -= lengths[i++]!;
+  const [a, b] = segments[i]!, length = lengths[i] || 1, ux = (b[0] - a[0]) / length, uy = (b[1] - a[1]) / length;
+  const p: Point = [a[0] + ux * rest, a[1] + uy * rest];
+  return [[p[0] - ux * 4, p[1] - uy * 4], [p[0] + ux * 4, p[1] + uy * 4]];
+}
+
+/** The label segment of `route` at `t` of its length, or its default place. */
+export function labelAt(route: Route, t?: number): [Point, Point] {
+  if (t === undefined) return route.label;
+  const segment = segmentAt(route.points, t);
+  return route.flip ? [segment[1], segment[0]] : segment;
+}
+
+/**
+ * Every arrow between the same two boxes, either way round, curves to its own side, `PARALLEL` px apart at the middle,
+ * closer when needed so the outermost stays within `FAN` px of the straight line.
+ * A lone arrow that would cross another box bends around it. Arrows through `via` keep their bends.
+ */
+export function edgeRoutes(nodes: MapNode[], edges: RoutedEdge[]): (Route | null)[] {
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  const pair = (edge: RoutedEdge) => [edge.from, edge.to].sort().join("\n");
+  const groups = new Map<string, number[]>();
+  edges.forEach((edge, i) => groups.set(pair(edge), [...(groups.get(pair(edge)) ?? []), i]));
+  return edges.map((edge, i) => {
+    const a = byId.get(edge.from), b = byId.get(edge.to);
+    if (!a || !b || a === b) return null;
+    const group = groups.get(pair(edge))!;
+    // Offsets are measured in the direction from the smaller id, so opposite arrows share one fan.
+    const spacing = Math.min(PARALLEL, 2 * FAN / Math.max(1, group.length - 1));
+    let bend = (group.indexOf(i) - (group.length - 1) / 2) * spacing * (edge.from < edge.to ? 1 : -1);
+    let points: Point[] | null;
+    if (edge.via?.length) {
+      const [nx, ny] = left(a, b);
+      points = edgeRoute(a, b, edge.via)?.map(([x, y]): Point => [x + nx * bend, y + ny * bend]) ?? null;
+    } else {
+      const others = nodes.filter(node => node !== a && node !== b);
+      const clear = (candidate: number) => {
+        const path = curve(a, b, candidate);
+        return !path || !segmentsOf(path).some(segment => others.some(node => crosses(node, segment, 6)));
+      };
+      if (group.length === 1) bend = [0, ...Array.from({ length: 20 }, (_, k) => (Math.floor(k / 2) + 1) * 24 * (k % 2 ? -1 : 1))].find(clear) ?? 0;
+      points = curve(a, b, bend);
+    }
+    if (!points) return null;
+    const middle = labelSegment(points), flip = bend < 0;
+    const route: Route = { points, label: flip ? [middle[1], middle[0]] : middle, flip };
+    return { ...route, label: labelAt(route, edge.labelAt) };
+  });
+}
+
+/** Shortest distance from a point to a drawn path. */
+export const pathDistance = (points: Point[], p: Point) => Math.min(...segmentsOf(points).map(([a, b]) => segmentDistance(p, a, b)));
+
+/** The arrow whose path or label anchor is nearest `p` within `radius`, among those `allowed`; -1 when none. */
+export function nearestEdge(routes: (Route | null)[], p: Point, radius = 40, allowed: (index: number) => boolean = () => true): number {
+  let best = -1, bestDistance = radius;
+  routes.forEach((route, i) => {
+    if (!route || !allowed(i)) return;
+    const at = edgeLabel(route.label), distance = Math.min(pathDistance(route.points, p), Math.hypot(p[0] - at.x, p[1] - at.y));
+    if (distance <= bestDistance) [best, bestDistance] = [i, distance];
+  });
+  return best;
 }
 
 /** Arrow points from outline to outline, bending through `via`, with a 10px gap at each end. */
-export function edgeRoute(a: MapNode, b: MapNode, via: Point[] = [], shift = 0): Point[] | null {
-  if (!via.length) return edgeLine(a, b, shift);
+export function edgeRoute(a: MapNode, b: MapNode, via: Point[] = []): Point[] | null {
+  if (!via.length) return edgeLine(a, b);
   const step = (from: Point, to: Point): Point => {
     const length = Math.hypot(to[0] - from[0], to[1] - from[1]) || 1;
     return [from[0] + (to[0] - from[0]) / length * 10, from[1] + (to[1] - from[1]) / length * 10];
   };
   const first = via[0]!, last = via.at(-1)!;
-  return shifted([step(border(a, first), first), ...via, step(border(b, last), last)], a, b, shift);
+  return [step(border(a, first), first), ...via, step(border(b, last), last)];
 }
 
 /** The segment that carries the arrow's label: the middle one of a bent arrow. */
@@ -124,15 +215,12 @@ export function labelBox(segment: [Point, Point], label: string): Box {
   return { x: at.anchor === "start" ? at.x : at.anchor === "end" ? at.x - w : at.x - w / 2, y: at.y - 10, w, h: 20 };
 }
 
-type RoutedEdge = { from: string; to: string; label: string; via?: Point[] };
+/** `labelAt` slides the label along its route, as a fraction of the route's length. */
+type RoutedEdge = { from: string; to: string; label: string; via?: Point[]; labelAt?: number };
 
 /** Learner arrows and their labels, as obstacles for placing missing boxes. */
 function routes(nodes: MapNode[], edges: RoutedEdge[]): { points: Point[]; label?: Box }[] {
-  const byId = new Map(nodes.map(node => [node.id, node]));
-  return edges.flatMap(edge => {
-    const a = byId.get(edge.from), b = byId.get(edge.to), points = a && b ? edgeRoute(a, b, edge.via, sideShift(edges, edge)) : null;
-    return points ? [{ points, label: edge.label ? labelBox(labelSegment(points), edge.label) : undefined }] : [];
-  });
+  return edgeRoutes(nodes, edges).flatMap((route, i) => route ? [{ points: route.points, label: edges[i]!.label ? labelBox(route.label, edges[i]!.label) : undefined }] : []);
 }
 
 export function bounds(map: { nodes: MapNode[]; edges: RoutedEdge[]; annotations: ConceptMap["annotations"] }): Box | null {
@@ -193,53 +281,112 @@ export function placeMissing(map: ConceptMap, grading: Grading): Map<string, Map
 
 /**
  * Top-down layers that follow arrow direction; each layer is ordered by its parents' positions.
- * An arrow that skips layers gets a slot in each layer it passes and bends through it, so it never crosses a box.
+ * Boxes joined by arrows both ways share a layer, side by side. An arrow that closes a cycle does not set layers.
+ * An arrow that skips layers downward gets a slot in each layer it passes and bends through it, so it never crosses a box.
  */
-type Layout = { nodes: MapNode[]; edges: (ModelEdge & { via?: Point[] })[] };
+type Layout = { nodes: MapNode[]; edges: (ModelEdge & { via?: Point[]; labelAt?: number })[] };
 
-/** Widens the gap between boxes in a layer, 16px at a time, until no arrow label overlaps another label or a box. */
+/** Widens the gap between boxes in a layer, 16px at a time, until no arrow label overlaps another label, a box or an arrow. */
 export function layered(nodes: ModelNode[], edges: ModelEdge[]): Layout {
-  let layout = place(nodes, edges, GAP * 1.5);
+  let layout = slideLabels(place(nodes, edges, GAP * 1.5));
   // ponytail: one gap for every layer; size each gap on its own if wide maps get too sparse.
-  for (let gap = GAP * 1.5 + 16; gap <= GAP * 1.5 + 480 && labelsCollide(layout); gap += 16) layout = place(nodes, edges, gap);
+  for (let gap = GAP * 1.5 + 16; gap <= GAP * 1.5 + 480 && labelsCollide(layout); gap += 16) layout = slideLabels(place(nodes, edges, gap));
   return layout;
 }
 
+const LABEL_SPOTS = [undefined, 0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8];
+
+/** Each label takes the first spot along its own arrow that keeps 12px from other arrows and clear of boxes and earlier labels. */
+function slideLabels({ nodes, edges }: Layout): Layout {
+  const all = edgeRoutes(nodes, edges), taken: Box[] = [];
+  return {
+    nodes,
+    edges: edges.map((edge, i) => {
+      const route = all[i];
+      if (!route || !edge.label) return edge;
+      const others = all.flatMap((other, j) => other && j !== i ? segmentsOf(other.points) : []);
+      const boxAt = (t?: number) => labelBox(labelAt(route, t), edge.label);
+      const t = LABEL_SPOTS.find(spot => {
+        const box = boxAt(spot);
+        return !others.some(segment => crosses(box, segment, 12)) && !nodes.some(node => overlaps(box, node, 4)) && !taken.some(other => overlaps(box, other, 4));
+      });
+      taken.push(boxAt(t));
+      return t === undefined ? edge : { ...edge, labelAt: t };
+    }),
+  };
+}
+
 function labelsCollide({ nodes, edges }: Layout): boolean {
-  const labels = routes(nodes, edges).flatMap(route => route.label ? [route.label] : []);
-  return labels.some((label, i) => nodes.some(node => overlaps(label, node, 4)) || labels.slice(i + 1).some(other => overlaps(label, other, 4)));
+  const all = edgeRoutes(nodes, edges);
+  const labels = all.flatMap((route, i) => route && edges[i]!.label ? [{ i, box: labelBox(route.label, edges[i]!.label) }] : []);
+  return labels.some(({ i, box }, k) => nodes.some(node => overlaps(box, node, 4)) || labels.slice(k + 1).some(other => overlaps(box, other.box, 4)) ||
+    all.some((route, j) => route && j !== i && segmentsOf(route.points).some(segment => crosses(box, segment, 0))));
 }
 
 function place(nodes: ModelNode[], edges: ModelEdge[], gap: number): Layout {
-  const layer = new Map(nodes.map(node => [node.id, 0]));
-  for (let pass = 0; pass < nodes.length; pass++) {
-    for (const edge of edges) {
-      const next = (layer.get(edge.from) ?? 0) + 1;
-      if (edge.from !== edge.to && layer.has(edge.to) && next < nodes.length && next > layer.get(edge.to)!) layer.set(edge.to, next);
-    }
+  const known = new Set(nodes.map(node => node.id));
+  const links = edges.filter(edge => edge.from !== edge.to && known.has(edge.from) && known.has(edge.to));
+  // Boxes joined by arrows both ways form a unit, walked from an end so each pair sits side by side.
+  const partners = new Map(nodes.map(node => [node.id, links.filter(edge => edge.from === node.id && links.some(back => back.from === edge.to && back.to === edge.from)).map(edge => edge.to)]));
+  const unitOf = new Map<string, string[]>();
+  for (const node of nodes) {
+    if (unitOf.has(node.id)) continue;
+    const component = new Set([node.id]);
+    for (const id of component) for (const next of partners.get(id)!) component.add(next);
+    const start = [...component].reduce((best, id) => partners.get(id)!.length < partners.get(best)!.length ? id : best);
+    const unit: string[] = [];
+    const walk = (id: string) => { if (unitOf.has(id)) return; unitOf.set(id, unit); unit.push(id); for (const next of partners.get(id)!) walk(next); };
+    walk(start);
   }
+  const units = [...new Set(unitOf.values())], unit = (id: string) => unitOf.get(id)!;
+  // Depth-first in node order; an arrow back to a unit still being visited closes a cycle and does not count.
+  const state = new Map<string[], "open" | "done">(), forward: ModelEdge[] = [];
+  const visit = (from: string[]) => {
+    state.set(from, "open");
+    for (const edge of links) {
+      if (unit(edge.from) !== from || unit(edge.to) === from) continue;
+      const seen = state.get(unit(edge.to));
+      if (seen !== "open") forward.push(edge);
+      if (!seen) visit(unit(edge.to));
+    }
+    state.set(from, "done");
+  };
+  for (const item of units) if (!state.has(item)) visit(item);
+  const level = new Map(units.map(item => [item, 0]));
+  for (let pass = 0; pass < units.length; pass++) for (const edge of forward) level.set(unit(edge.to), Math.max(level.get(unit(edge.to))!, level.get(unit(edge.from))! + 1));
+  const layer = (id: string) => level.get(unit(id))!;
+
+  const byId = new Map(nodes.map(node => [node.id, node]));
   const placed = new Map<string, MapNode>();
   const via = edges.map((): Point[] => []);
   // Where an arrow last was: its bend in the previous layer, or its source.
   const reach = (i: number) => via[i]!.at(-1)?.[0] ?? center(placed.get(edges[i]!.from)!)[0];
-  const depth = Math.max(0, ...layer.values());
+  // Boxes joined both ways sit far enough apart that the wider arrow label fits between them on a near-straight arrow.
+  const pairGap = (a: string, b: string) => Math.max(gap, PAIR_GAP, ...links.filter(edge => edge.from === a && edge.to === b || edge.from === b && edge.to === a).map(edge => textWidth(edge.label + " ✓", EDGE_FONT) + 32));
+  const width = (ids: string[]) => ids.reduce((sum, id, k) => sum + labelWidth(byId.get(id)!.label) + (k ? pairGap(ids[k - 1]!, id) : 0), 0);
+  const depth = Math.max(0, ...level.values());
   for (let row = 0; row <= depth; row++) {
-    const members: { node?: ModelNode; edge: number; w: number; key: number }[] = nodes.filter(node => layer.get(node.id) === row).map(node => {
-      const parents = edges.flatMap((edge, i) => edge.to === node.id && placed.has(edge.from) ? [reach(i)] : []);
-      return { node, edge: -1, w: labelWidth(node.label), key: parents.length ? parents.reduce((sum, x) => sum + x, 0) / parents.length : Infinity };
+    const members: { ids?: string[]; edge: number; w: number; key: number }[] = units.filter(item => level.get(item) === row).map(ids => {
+      const parents = edges.flatMap((edge, i) => ids.includes(edge.to) && placed.has(edge.from) ? [reach(i)] : []);
+      return { ids, edge: -1, w: width(ids), key: parents.length ? parents.reduce((sum, x) => sum + x, 0) / parents.length : Infinity };
     }).sort((a, b) => a.key === b.key ? 0 : a.key - b.key);
     // A slot goes into the middle of the boxes that share its parent, so the bent arrow runs between their arrows;
     // 120px leaves room for the labels of the arrows on either side.
-    edges.forEach((edge, i) => {
-      if (!(layer.get(edge.from)! < row && layer.get(edge.to)! > row)) return;
+    links.forEach(edge => {
+      const i = edges.indexOf(edge);
+      if (!(layer(edge.from) < row && layer(edge.to) > row)) return;
       const key = reach(i), after = members.findIndex(member => member.key > key);
       members.splice((after < 0 ? members.length : after) - Math.floor(members.filter(member => member.key === key).length / 2), 0, { edge: i, w: 120, key });
     });
     let x = -(members.reduce((sum, member) => sum + member.w, 0) + gap * (members.length - 1)) / 2;
-    for (const { node, edge, w } of members) {
-      if (node) placed.set(node.id, { id: node.id, shape: "rectangle", x, y: row * 116, w, h: 46, label: node.label });
-      else via[edge]!.push([x + w / 2, row * 116 + 23]);
-      x += w + gap;
+    for (const { ids, edge, w } of members) {
+      if (!ids) via[edge]!.push([x + w / 2, row * 116 + 23]);
+      else ids.forEach((id, k) => {
+        const node = byId.get(id)!, nodeWidth = labelWidth(node.label);
+        placed.set(id, { id, shape: "rectangle", x, y: row * 116, w: nodeWidth, h: 46, label: node.label });
+        x += nodeWidth + (k + 1 < ids.length ? pairGap(id, ids[k + 1]!) : gap);
+      });
+      if (!ids) x += w + gap;
     }
   }
   return { nodes: nodes.map(node => placed.get(node.id)!), edges: edges.map((edge, i) => via[i]!.length ? { ...edge, via: via[i] } : edge) };

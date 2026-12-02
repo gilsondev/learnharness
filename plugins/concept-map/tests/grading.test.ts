@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ConceptMap } from "../src/contract.ts";
-import { grade, normalize, readGrading } from "../src/grading.ts";
-import { box, browserAnswer, browserModel, learner, model } from "./fixtures.ts";
+import { grade, isComplete, normalize, readGrading } from "../src/grading.ts";
+import { box, browserAnswer, browserModel, learner, model, queueAnswer, queueModel } from "./fixtures.ts";
 
 test("normalize ignores case, whitespace, simple TeX/Markdown and accents on vowels, c and n", () => {
   assert.equal(normalize("  Batch\n SIZE   b "), "batch size b");
@@ -91,7 +91,25 @@ test("an edge is graded by its ends and direction, never its label", () => {
   assert.deepEqual(statuses([{ from: "a", to: "b", label: "estimates" }]), ["wrong"], "reversed direction");
   assert.deepEqual(statuses([{ from: "b", to: "e", label: "estimates" }]), ["wrong"], "unmatched end");
   assert.deepEqual(statuses([{ from: "b", to: "missing-id", label: "estimates" }]), ["wrong"], "unknown end");
-  assert.deepEqual(statuses([{ from: "b", to: "a", label: "estimates" }, { from: "b", to: "a", label: "" }]), ["correct", "wrong"], "a model edge matches once");
+  assert.deepEqual(statuses([{ from: "b", to: "a", label: "estimates" }, { from: "b", to: "a", label: "" }]), ["correct", "neutral"], "a model edge matches once; a second arrow that way is neutral");
+  assert.deepEqual(statuses([{ from: "a", to: "b", label: "" }, { from: "a", to: "b", label: "" }]), ["wrong", "wrong"], "repeats of a wrong direction stay wrong");
+});
+
+test("a second arrow in a matched direction is neutral and keeps the badge green", () => {
+  const payload = { nodes: [{ id: "x", label: "X" }, { id: "y", label: "Y" }], edges: [{ from: "x", to: "y", label: "feeds" }] };
+  const result = grade(payload, { nodes: [box("1", "X"), box("2", "Y")], edges: [{ from: "1", to: "2", label: "" }, { from: "1", to: "2", label: "again" }], annotations: [] });
+  assert.deepEqual(result.edges.map(edge => edge.status), ["correct", "neutral"]);
+  assert.deepEqual(result.links, { matched: 1, total: 1 });
+  assert.equal(isComplete(result), true);
+  assert.equal(isComplete({ ...result, edges: [...result.edges, { from: "2", to: "1", label: "", status: "wrong" }] }), false, "a wrong arrow still blocks it");
+});
+
+test("the real queue map: Cliente→API is correct, the four repeats are neutral, the reversed Worker→RabbitMQ is wrong", () => {
+  const result = grade(queueModel, queueAnswer);
+  assert.deepEqual(result.concepts, { matched: 5, total: 5 });
+  assert.deepEqual(result.links, { matched: 5, total: 7 });
+  assert.deepEqual(result.edges.map(edge => edge.status), ["correct", "correct", "correct", "wrong", "neutral", "neutral", "neutral", "neutral", "correct", "correct"]);
+  assert.deepEqual(result.missingEdges.map(edge => `${edge.from}->${edge.to}`), ["rabbit->worker", "banco->api"]);
 });
 
 test("blank learner labels never match", () => {

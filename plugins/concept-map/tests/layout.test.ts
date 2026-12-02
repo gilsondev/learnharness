@@ -3,8 +3,8 @@ import { test } from "node:test";
 import type { MapNode } from "../src/contract.ts";
 import { gradedScene } from "../src/answered.ts";
 import { grade } from "../src/grading.ts";
-import { center, crosses, EDGE_FONT, edgeLabel, edgeLine, edgeRoute, labelBox, labelSegment, layered, placeMissing, segmentDistance, sideShift, snapNode, textWidth, type Box } from "../src/layout.ts";
-import { browserAnswer, browserModel, model, realAnswer, realModel } from "./fixtures.ts";
+import { center, crosses, EDGE_FONT, edgeLabel, edgeLine, edgeRoutes, labelBox, layered, nearestEdge, pathDistance, placeMissing, snapNode, textWidth, type Box, type Route } from "../src/layout.ts";
+import { browserAnswer, browserModel, model, queueAnswer, queueModel, realAnswer, realModel } from "./fixtures.ts";
 
 const overlap = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 // The mockup's learner layout, top-left coordinates.
@@ -61,27 +61,59 @@ test("the model map is layered top-down along arrow direction, and survives cycl
   assert.ok(cycle.nodes.every(node => Number.isFinite(node.y)));
 });
 
-test("two arrows running opposite ways between the same boxes sit apart, each with its label on its own side", () => {
+type Segment = [[number, number], [number, number]];
+const turn = (a: [number, number], b: [number, number], c: [number, number]) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+const intersect = ([a, b]: Segment, [c, d]: Segment) => turn(a, b, c) * turn(a, b, d) < 0 && turn(c, d, a) * turn(c, d, b) < 0;
+
+test("arrows between the same two boxes, either way round, get distinct curves that never cross, labels on their own curve", () => {
   const check = (nodes: MapNode[], edges: { from: string; to: string; label: string; via?: [number, number][] }[]) => {
-    const byId = new Map(nodes.map(node => [node.id, node]));
-    const route = (edge: typeof edges[number]) => edgeRoute(byId.get(edge.from)!, byId.get(edge.to)!, edge.via, sideShift(edges, edge))!;
+    const routes = edgeRoutes(nodes, edges);
     let pairs = 0;
-    for (const edge of edges) {
-      const back = edges.find(other => other.from === edge.to && other.to === edge.from);
-      if (!back) continue;
+    edges.forEach((edge, i) => edges.forEach((other, j) => {
+      if (j <= i || [edge.from, edge.to].sort().join() !== [other.from, other.to].sort().join()) return;
       pairs++;
-      const segment = labelSegment(route(edge)), other = labelSegment(route(back));
-      const gap = Math.min(...segment.map(p => segmentDistance(p, ...other)), ...other.map(p => segmentDistance(p, ...segment)));
-      assert.ok(gap >= 12, `${edge.from}->${edge.to} is ${gap.toFixed(1)}px from its reverse`);
-      if (edge.label) assert.ok(!crosses(labelBox(segment, edge.label), other, 0), `label "${edge.label}" stays off the reverse arrow`);
-    }
+      const a = routes[i]!, b = routes[j]!, name = `${edge.from}->${edge.to} #${i} and ${other.from}->${other.to} #${j}`;
+      for (const x of segments(a.points)) for (const y of segments(b.points)) assert.equal(intersect(x, y), false, `${name} cross`);
+      const middle = a.points[Math.floor(a.points.length / 2)]!;
+      assert.ok(pathDistance(b.points, middle) >= 20, `${name} are ${pathDistance(b.points, middle).toFixed(1)}px apart at the middle`);
+      if (edge.label) for (const y of segments(b.points)) assert.equal(crosses(labelBox(a.label, edge.label), y, 0), false, `label "${edge.label}" stays off ${name}`);
+    }));
     return pairs;
   };
-  assert.equal(check(browserAnswer.nodes, browserAnswer.edges), 4, "the real Django answer has two opposite pairs");
+  assert.equal(check(browserAnswer.nodes, browserAnswer.edges), 2, "the real Django answer has two opposite pairs");
   const modelMap = layered(browserModel.nodes, browserModel.edges);
-  assert.equal(check(modelMap.nodes, modelMap.edges), 4, "and so does its model map");
-  assert.equal(sideShift(browserAnswer.edges, browserAnswer.edges[0]!), 7);
-  assert.equal(sideShift(model.edges, model.edges[0]!), 0, "a one-way arrow stays on the line between the boxes");
+  assert.equal(check(modelMap.nodes, modelMap.edges), 2, "and so does its model map");
+  assert.equal(check(queueAnswer.nodes, queueAnswer.edges), 15, "the real queue answer has six arrows between Cliente and API");
+  const lone = edgeRoutes(nodes, [{ from: "c", to: "e", label: "" }])[0]!;
+  assert.equal(lone.points.length, 2, "a lone arrow with a clear path stays straight");
+});
+
+test("six arrows between two boxes fan out within 60px of the straight line, neighbours apart", () => {
+  const ends: MapNode[] = [{ id: "a", shape: "rectangle", x: 0, y: 0, w: 120, h: 46, label: "A" }, { id: "b", shape: "rectangle", x: 400, y: 0, w: 120, h: 46, label: "B" }];
+  const routes = edgeRoutes(ends, Array.from({ length: 6 }, () => ({ from: "a", to: "b", label: "" })));
+  const y = center(ends[0]!)[1];
+  const middles = routes.map(route => route!.points[Math.floor(route!.points.length / 2)]!);
+  for (const route of routes) assert.ok(Math.max(...route!.points.map(p => Math.abs(p[1] - y))) <= 62, `arc ${Math.max(...route!.points.map(p => Math.abs(p[1] - y))).toFixed(1)}px past the line`);
+  const offsets = middles.map(p => p[1] - y).sort((a, b) => a - b);
+  for (let i = 1; i < offsets.length; i++) assert.ok(offsets[i]! - offsets[i - 1]! >= 20, `neighbours ${offsets[i - 1]!.toFixed(1)} and ${offsets[i]!.toFixed(1)} coincide`);
+  assert.ok(offsets[5]! - offsets[0]! >= 100, "the fan uses the room it has");
+});
+
+test("a lone arrow that would cross another box bends around it", () => {
+  const row = (["a", "m", "z"] as const).map((id, i): MapNode => ({ id, shape: "rectangle", x: i * 220, y: 0, w: 120, h: 46, label: id }));
+  const route = edgeRoutes(row, [{ from: "a", to: "z", label: "" }])[0]!;
+  assert.ok(route.points.length > 2, "the arrow bends");
+  for (const segment of segments(route.points)) assert.equal(crosses(row[1]!, segment, 0), false, "and misses the middle box");
+});
+
+test("Text finds an arrow within 40px of any point of its path", () => {
+  const [route] = edgeRoutes(nodes, [{ from: "c", to: "e", label: "" }]) as Route[];
+  const [start, end] = route!.points as [[number, number], [number, number]];
+  const length = Math.hypot(end[0] - start[0], end[1] - start[1]), ux = (end[0] - start[0]) / length, uy = (end[1] - start[1]) / length;
+  const along = (t: number, off: number): [number, number] => [(start[0] + end[0]) / 2 + ux * t - uy * off, (start[1] + end[1]) / 2 + uy * t + ux * off];
+  assert.equal(nearestEdge([route!], along(30, 30)), 0, "30px along the path from its midpoint and 30px off it");
+  assert.equal(nearestEdge([route!], along(0, 60)), -1, "60px off the path");
+  assert.equal(nearestEdge([route!, route!], along(0, 10), 40, i => i === 1), 1, "only allowed arrows count");
 });
 
 test("arrows run between outlines and labels sit on the arrow's left", () => {
@@ -122,8 +154,8 @@ test("real case: the reversed learner arrow stays the only arrow between its two
 test("model map: arrow labels clear each other and every box, on the real Django and gradient maps", () => {
   for (const payload of [browserModel, realModel]) {
     const { nodes, edges } = layered(payload.nodes, payload.edges);
-    const byId = new Map(nodes.map(node => [node.id, node]));
-    const labels = edges.map(edge => ({ edge, box: labelBox(labelSegment(edgeRoute(byId.get(edge.from)!, byId.get(edge.to)!, edge.via, sideShift(edges, edge))!), edge.label) }));
+    const routes = edgeRoutes(nodes, edges);
+    const labels = edges.map((edge, i) => ({ edge, box: labelBox(routes[i]!.label, edge.label) }));
     for (const [i, { edge, box }] of labels.entries()) {
       for (const node of nodes) assert.equal(overlap(box, node), false, `${edge.label} label on ${node.label}`);
       for (const other of labels.slice(i + 1)) assert.equal(overlap(box, other.box), false, `${edge.label} label on ${other.edge.label} label`);
@@ -131,24 +163,55 @@ test("model map: arrow labels clear each other and every box, on the real Django
   }
 });
 
+test("queue model map: each opposite pair shares a layer and no label sits on another arrow", () => {
+  const { nodes, edges } = layered(queueModel.nodes, queueModel.edges);
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  let pairs = 0;
+  for (const edge of edges) if (edges.some(back => back.from === edge.to && back.to === edge.from)) {
+    pairs++;
+    assert.equal(byId.get(edge.from)!.y, byId.get(edge.to)!.y, `${edge.from} and ${edge.to} share a layer`);
+  }
+  assert.equal(pairs, 4);
+  const routes = edgeRoutes(nodes, edges);
+  for (const [i, edge] of edges.entries()) {
+    const box = labelBox(routes[i]!.label, edge.label);
+    for (const [j, other] of routes.entries()) if (j !== i) for (const segment of segments(other!.points)) assert.equal(crosses(box, segment, 0), false, `"${edge.label}" label on the ${edges[j]!.label} arrow`);
+    for (const node of nodes) assert.equal(overlap(box, node), false, `"${edge.label}" label on ${node.label}`);
+  }
+});
+
+test("django model map: boxes joined both ways sit at least 120px apart and wider than their arrow labels", () => {
+  const { nodes, edges } = layered(browserModel.nodes, browserModel.edges);
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  let pairs = 0;
+  for (const edge of edges) if (edge.from < edge.to && edges.some(back => back.from === edge.to && back.to === edge.from)) {
+    pairs++;
+    const [left, right] = [byId.get(edge.from)!, byId.get(edge.to)!].sort((a, b) => a.x - b.x);
+    const gap = right!.x - (left!.x + left!.w);
+    const widest = Math.max(...edges.filter(other => [other.from, other.to].sort().join() === [edge.from, edge.to].sort().join()).map(other => textWidth(other.label, EDGE_FONT)));
+    assert.ok(gap >= 120, `${left!.label}–${right!.label} gap ${gap}px`);
+    assert.ok(gap >= widest, `${left!.label}–${right!.label} gap ${gap}px under the ${widest}px label`);
+  }
+  assert.equal(pairs, 2);
+});
+
 test("real case: model map arrows bend around boxes and their labels sit clear of boxes", () => {
   const { nodes, edges } = layered(realModel.nodes, realModel.edges);
-  const byId = new Map(nodes.map(node => [node.id, node]));
+  const routes = edgeRoutes(nodes, edges);
   assert.ok(edges.find(edge => edge.label === "reduces")!.via, "the layer-skipping arrow bends");
-  for (const edge of edges) {
-    const points = edgeRoute(byId.get(edge.from)!, byId.get(edge.to)!, edge.via)!;
-    const label = labelBox(labelSegment(points), edge.label);
+  for (const [i, edge] of edges.entries()) {
+    const points = routes[i]!.points;
+    const label = labelBox(routes[i]!.label, edge.label);
     for (const node of nodes) {
       if (node.id !== edge.from && node.id !== edge.to) for (const segment of segments(points)) assert.equal(crosses(node, segment, 4), false, `${edge.label} through ${node.label}`);
       assert.equal(overlap(label, node), false, `${edge.label} label on ${node.label}`);
     }
     // The bent arrow runs through a slot wide enough to clear its neighbours' label text (no ✓/✗ in the model map).
-    const at = edgeLabel(labelSegment(points)), w = textWidth(edge.label, EDGE_FONT);
+    const at = edgeLabel(routes[i]!.label), w = textWidth(edge.label, EDGE_FONT);
     const text = { x: at.anchor === "start" ? at.x : at.anchor === "end" ? at.x - w : at.x - w / 2, y: at.y - 8, w, h: 16 };
-    for (const other of edges) {
+    for (const [j, other] of edges.entries()) {
       if (other === edge || !other.via) continue;
-      const route = edgeRoute(byId.get(other.from)!, byId.get(other.to)!, other.via)!;
-      for (const segment of segments(route)) assert.equal(crosses(text, segment, 0), false, `${edge.label} label on the ${other.label} arrow`);
+      for (const segment of segments(routes[j]!.points)) assert.equal(crosses(text, segment, 0), false, `${edge.label} label on the ${other.label} arrow`);
     }
   }
 });

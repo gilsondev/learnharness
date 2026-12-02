@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { grade } from "../src/grading.ts";
-import { browserAnswer, browserModel, realAnswer, realModel } from "./fixtures.ts";
+import { browserAnswer, browserModel, queueAnswer, queueModel, realAnswer, realModel } from "./fixtures.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const built = path.join(root, "dist");
@@ -354,6 +354,69 @@ try {
   await page.$eval(".lh-cmap-model", node => node.scrollIntoView());
   const djangoModel = await page.$eval(".lh-cmap-model", node => { const box = node.getBoundingClientRect(); return { x: box.x, y: box.y, width: box.width, height: box.height }; });
   await page.screenshot({ path: path.join(evidence, "6-real-browser-django-model-map.png"), clip: djangoModel });
+  await page.evaluate(() => window.scrollTo(0, 0));
+
+  // Several arrows between the same boxes each get a curve; Text finds an arrow by its path; Hand moves text on and off arrows.
+  await page.evaluate(() => window.host.mountEditor());
+  await click(".lh-cmap-empty button");
+  await page.waitForSelector(".lh-cmap-board");
+  await drag([150, 300], [330, 360]);
+  await drag([650, 300], [830, 360]);
+  await tool("Text");
+  await type([240, 330], "Cliente");
+  await type([740, 330], "API");
+  await tool("Arrow");
+  await drag([300, 330], [700, 330]);
+  await drag([300, 340], [700, 340]);
+  assert.deepEqual((await answer()).value.edges.map(edge => [edge.from, edge.to]), [["n1", "n2"], ["n1", "n2"]]);
+  const arrows = await page.$$eval(".lh-cmap-viewport svg > g path.lh-cmap-ink", paths => paths.map(path => {
+    const point = path.getPointAtLength(path.getTotalLength() / 2);
+    return { d: path.getAttribute("d"), middle: [point.x, point.y] };
+  }));
+  assert.equal(arrows.length, 2);
+  assert.notEqual(arrows[0].d, arrows[1].d);
+  assert.ok(Math.abs(arrows[0].middle[1] - arrows[1].middle[1]) >= 40, `two distinct curves: ${JSON.stringify(arrows.map(arrow => arrow.middle))}`);
+  const upper = arrows[0].middle[1] < arrows[1].middle[1] ? 0 : 1;
+  await tool("Text");
+  await page.mouse.move(500, arrows[upper].middle[1] - 30);
+  assert.deepEqual(await page.$$eval(".lh-cmap-viewport svg > g path.lh-cmap-ink", paths => paths.map(path => path.classList.contains("lh-cmap-hot"))), [upper === 0, upper === 1], "hover highlights the arrow 30px below");
+  await type([500, arrows[upper].middle[1] - 30], "solicita");
+  assert.equal((await answer()).value.edges[upper].label, "solicita");
+  assert.deepEqual((await answer()).value.annotations, []);
+  // A loose text dragged near the unlabelled arrow becomes its label; the arrow highlights during the drag.
+  const lower = 1 - upper;
+  await type([420, 470], "busca");
+  await tool("Hand");
+  await page.mouse.move(430, 470); await page.mouse.down();
+  await page.mouse.move(500, arrows[lower].middle[1] + 25, { steps: 8 });
+  assert.equal(await page.$$eval(".lh-cmap-viewport svg > g path.lh-cmap-hot", paths => paths.length), 1);
+  await page.mouse.up();
+  let board = (await answer()).value;
+  assert.deepEqual([board.edges[lower].label, board.annotations], ["busca", []]);
+  await shot("7-canvas-parallel-arrows");
+  // A label dragged away from every arrow becomes loose text again; Undo puts it back.
+  const label = await page.$$eval(".lh-cmap-viewport svg > g text", nodes => nodes.filter(node => node.textContent === "solicita").map(node => {
+    const box = node.getBBox(); return [box.x + box.width / 2, box.y + box.height / 2];
+  })[0]);
+  await drag(label, [label[0], label[1] - 150]);
+  board = (await answer()).value;
+  assert.equal(board.edges[upper].label, "");
+  assert.deepEqual(board.annotations.map(note => [note.type, note.text]), [["text", "solicita"]]);
+  await tool("Undo");
+  board = (await answer()).value;
+  assert.deepEqual([board.edges[upper].label, board.annotations], ["solicita", []]);
+  await click(".lh-cmap-actions button");
+
+  // The real queue case: Cliente→API is correct, its four repeats carry no mark, and the reversed Worker→RabbitMQ is wrong.
+  await page.evaluate((map, grading, payload) => window.host.mountAnswered(map, { result: grading }, true, payload), queueAnswer, grade(queueModel, queueAnswer), queueModel);
+  assert.deepEqual(await page.$eval("#header .fixture-badge", node => [node.textContent, node.dataset.color]), ["5 of 5 concepts · 5 of 7 links", "var(--lh-warning, #f59e0b)"]);
+  assert.deepEqual(await page.$$eval(".lh-cmap-frame svg path.lh-cmap-ink", paths => paths.map(path => path.getAttribute("data-status"))),
+    ["correct", "correct", "correct", "wrong", null, null, null, null, "correct", "correct"]);
+  await shot("8-real-queue-graded");
+  await click(".lh-cmap-disclosure button");
+  await page.$eval(".lh-cmap-model", node => node.scrollIntoView());
+  const queueModelBox = await page.$eval(".lh-cmap-model", node => { const box = node.getBoundingClientRect(); return { x: box.x, y: box.y, width: box.width, height: box.height }; });
+  await page.screenshot({ path: path.join(evidence, "8-real-queue-model-map.png"), clip: queueModelBox });
   await page.evaluate(() => window.scrollTo(0, 0));
 
   // Aborting the mount leaves nothing behind.

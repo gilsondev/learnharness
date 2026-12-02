@@ -59,7 +59,9 @@ and the model boxes/arrows the learner did not draw:
 - Each model box matches at most one learner box, in drawing order. Extra boxes are wrong.
 - An arrow is correct when both ends match the model arrow's ends in the same direction. Its
   label is not graded: the teacher reads it in the answer JSON. Each model arrow matches
-  once. Other arrows, reversed ones included, are wrong.
+  once, by the first learner arrow that way. Further arrows that way between the same boxes
+  are `neutral`: no mark, not wrong, and they do not hold back the green badge. Other arrows,
+  reversed ones included, are wrong.
 - Unmatched model boxes and arrows are reported as missing.
 
 The teacher receives the answer JSON, this result and a PNG of the map. The PNG is added by
@@ -75,13 +77,21 @@ X beside it. The question stays visible at the bottom.
   An arrow end inside a box, or within 16px of its outline, connects to it; with several
   boxes in reach, the nearest wins. An arrow with a loose end, or with both ends on the same
   box, is a note. Line and Pen are notes.
-- Text inside a box sets its label, near an arrow's middle sets the arrow label, elsewhere
-  adds a note. Enter or clicking away keeps the text; Escape discards it.
-- Eraser removes whole items; erasing a box removes its arrows. Hand pans, or moves a box.
+- Any number of arrows may join the same two boxes, either way round. They fan out as curves
+  48px apart at the middle, each with its label on the outside of its own curve. A lone arrow
+  whose straight line would cross another box bends around it.
+- Text inside a box sets its label and on a note edits it. Otherwise the arrow within 40px of
+  the pointer, measured to any point of its path or to its label, is highlighted, and
+  clicking sets its label. Elsewhere Text adds a note. Enter or clicking away keeps the text;
+  Escape discards it.
+- Eraser removes whole items; erasing a box removes its arrows. Hand pans, moves a box, or
+  drags text: a note dropped within 40px of an unlabelled arrow (highlighted during the drag)
+  becomes its label, and a label dragged away from every arrow becomes a note again.
 - Every edit is published as the draft at once, so Done and the host X both keep the work.
   Undo covers edits made since the canvas opened.
 
-The answered view shows the learner's map with green ✓ and red ✗ marks, missing boxes in
+The answered view shows the learner's map with green ✓ and red ✗ marks (neutral arrows carry
+none), missing boxes in
 amber dashes beside the box they link to, and missing arrows dashed with the model label.
 Learner arrow labels appear as written; an arrow's mark reflects its ends and direction, and
 an unlabelled arrow shows the mark alone. A badge in the

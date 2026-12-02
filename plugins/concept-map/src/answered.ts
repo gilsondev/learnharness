@@ -1,6 +1,6 @@
 import type { PluginFrontendContext, PluginQuestionGradingOutcome, PluginQuestionMountContext } from "learnharness-plugin-api";
 import { readMap, type ConceptMap, type ConceptMapPayload } from "./contract.ts";
-import { readGrading, type Grading } from "./grading.ts";
+import { isComplete, readGrading, type Grading } from "./grading.ts";
 import { bounds, layered, placeMissing } from "./layout.ts";
 import { createSvg, drawScene, fitViewBox, LIVE_PALETTE, type Scene } from "./render.ts";
 
@@ -23,7 +23,10 @@ export function gradedScene(map: ConceptMap, grading: Grading): Scene {
       ...[...missing.values()].map(node => ({ ...node, id: `missing:${node.id}`, status: "missing" as const })),
     ],
     edges: [
-      ...map.edges.map((edge, i) => ({ ...edge, status: grading.edges[i]?.status })),
+      ...map.edges.map((edge, i) => {
+        const status = grading.edges[i]?.status;
+        return { ...edge, status: status === "neutral" ? undefined : status };
+      }),
       // A wrong arrow already drawn between the same boxes, either way round, stays red; never stack a dashed one on it.
       ...grading.missingEdges.flatMap(edge => {
         const from = end(edge.from), to = end(edge.to);
@@ -75,8 +78,7 @@ export function mountAnswered(ctx: PluginFrontendContext, container: HTMLElement
 
   const widgets = [ctx.ui.mountMarkdown(prompt, { text: props.input.question }, { signal: props.signal })];
   if (props.grading) {
-    const complete = grading && grading.concepts.matched === grading.concepts.total && grading.links.matched === grading.links.total &&
-      ![...grading.nodes, ...grading.edges].some(item => item.status === "wrong");
+    const complete = grading && isComplete(grading);
     widgets.push(ctx.ui.mountBadge(badgeSlot, grading
       ? { text: `${grading.concepts.matched} of ${grading.concepts.total} concepts` + (grading.links.total ? ` · ${grading.links.matched} of ${grading.links.total} links` : ""),
           color: complete ? "var(--lh-success, #22c55e)" : "var(--lh-warning, #f59e0b)" }

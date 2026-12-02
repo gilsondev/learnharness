@@ -1,5 +1,5 @@
 import type { Annotation, MapNode, Point } from "./contract.ts";
-import { arrowHead, center, EDGE_FONT, edgeLabel, edgeRoute, labelSegment, NODE_FONT, sideShift, textWidth, type Box } from "./layout.ts";
+import { arrowHead, center, EDGE_FONT, edgeLabel, edgeRoutes, NODE_FONT, textWidth, type Box } from "./layout.ts";
 
 export type Status = "correct" | "wrong" | "missing";
 export interface Scene {
@@ -24,7 +24,8 @@ function styleSheet(p: Palette): string {
     `.lh-cmap-small{font-size:${EDGE_FONT}px}` +
     (["correct", "wrong", "missing"] as const).map(status =>
       `.lh-cmap-ink[data-status=${status}]{stroke:${p[status]}}.lh-cmap-text[data-status=${status}]{fill:${p[status]}}`).join("") +
-    ".lh-cmap-ink[data-status=missing]{stroke-dasharray:7 7}.lh-cmap-ink.lh-cmap-head{stroke-dasharray:none}";
+    ".lh-cmap-ink[data-status=missing]{stroke-dasharray:7 7}.lh-cmap-ink.lh-cmap-head{stroke-dasharray:none}" +
+    ".lh-cmap-ink.lh-cmap-hot{stroke:var(--lh-accent, #8d8d8d);stroke-width:5}";
 }
 
 export function createSvg(document: Document, palette: Palette): { svg: SVGSVGElement; world: SVGGElement } {
@@ -56,10 +57,9 @@ const head = (points: Point[]) => {
 };
 export const arrowPath = (points: Point[]): string => path(points) + head(points);
 
-/** Hidden labels belong to an item whose text is being typed over it. */
-export function drawScene(world: SVGGElement, scene: Scene, hidden: { node?: string; edge?: number; note?: number } = {}): void {
+/** Hidden labels belong to an item whose text is being typed over it; the `hot` arrow is highlighted. */
+export function drawScene(world: SVGGElement, scene: Scene, hidden: { node?: string; edge?: number; note?: number } = {}, hot?: number): void {
   world.replaceChildren();
-  const byId = new Map(scene.nodes.map(node => [node.id, node]));
   for (const node of scene.nodes) {
     const status = node.status;
     const [cx, cy] = center(node);
@@ -71,17 +71,19 @@ export function drawScene(world: SVGGElement, scene: Scene, hidden: { node?: str
     }
     if (status === "missing") text(world, cx, node.y + node.h + 14, "missing", { class: "lh-cmap-text lh-cmap-small", "text-anchor": "middle", "data-status": status });
   }
+  const routes = edgeRoutes(scene.nodes, scene.edges);
   scene.edges.forEach((edge, index) => {
-    const a = byId.get(edge.from), b = byId.get(edge.to), line = a && b ? edgeRoute(a, b, edge.via, sideShift(scene.edges, edge)) : null;
-    if (!line) return;
+    const route = routes[index];
+    if (!route) return;
+    const line = route.points;
     if (edge.status === "missing") {
       // A dashed head breaks up into dots, so only the shaft is dashed.
       add(world, "path", { d: path(line), class: "lh-cmap-ink", "data-status": edge.status });
       add(world, "path", { d: head(line), class: "lh-cmap-ink lh-cmap-head", "data-status": edge.status });
-    } else add(world, "path", { d: arrowPath(line), class: "lh-cmap-ink", "data-status": edge.status });
+    } else add(world, "path", { d: arrowPath(line), class: index === hot ? "lh-cmap-ink lh-cmap-hot" : "lh-cmap-ink", "data-status": edge.status });
     const label = (edge.label + (edge.status ? MARKS[edge.status] : "")).trim();
     if (!label || hidden.edge === index) return;
-    const at = edgeLabel(labelSegment(line));
+    const at = edgeLabel(route.label);
     text(world, at.x, at.y, label, { class: "lh-cmap-text lh-cmap-small", "text-anchor": at.anchor, "data-status": edge.status });
   });
   scene.annotations.forEach((note, index) => {

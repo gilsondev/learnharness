@@ -1,7 +1,8 @@
 import type { ConceptMap, ConceptMapPayload, MapNode, ModelNode } from "./contract.ts";
 
 export interface NodeResult { id: string; label: string; status: "correct" | "wrong"; matches?: string }
-export interface EdgeResult { from: string; to: string; label: string; status: "correct" | "wrong" }
+/** `neutral`: a further arrow in a direction an earlier arrow already matched; neither right nor wrong. */
+export interface EdgeResult { from: string; to: string; label: string; status: "correct" | "wrong" | "neutral" }
 export interface Grading {
   concepts: { matched: number; total: number };
   links: { matched: number; total: number };
@@ -45,7 +46,7 @@ const containsWords = (text: string, words: string) =>
  * A box matches a model node by its exact normalized label or alias first. Failing that, it matches when its label
  * contains one model name as whole words ("Navegador (usuário)" contains "Navegador"), only if exactly one
  * still-unmatched model node is hit. Arrow labels are not graded: an arrow is correct when its ends match and a
- * model edge points the same way. Each model item matches once.
+ * model edge points the same way. Each model item matches once; further arrows that way are neutral.
  */
 export function grade(payload: ConceptMapPayload, map: ConceptMap): Grading {
   const modelOf = new Map<string, string>();
@@ -69,9 +70,11 @@ export function grade(payload: ConceptMapPayload, map: ConceptMap): Grading {
   const usedEdges = new Set<number>();
   const edges = map.edges.map((edge): EdgeResult => {
     const from = modelOf.get(edge.from), to = modelOf.get(edge.to);
-    const index = payload.edges.findIndex((candidate, i) => !usedEdges.has(i) && from !== undefined && candidate.from === from && candidate.to === to);
+    const same = (candidate: { from: string; to: string }) => from !== undefined && candidate.from === from && candidate.to === to;
+    const index = payload.edges.findIndex((candidate, i) => !usedEdges.has(i) && same(candidate));
     if (index >= 0) usedEdges.add(index);
-    return { from: edge.from, to: edge.to, label: edge.label, status: index >= 0 ? "correct" : "wrong" };
+    const status = index >= 0 ? "correct" : payload.edges.some(same) ? "neutral" : "wrong";
+    return { from: edge.from, to: edge.to, label: edge.label, status };
   });
   return {
     concepts: { matched: usedNodes.size, total: payload.nodes.length },
@@ -82,6 +85,10 @@ export function grade(payload: ConceptMapPayload, map: ConceptMap): Grading {
     missingEdges: payload.edges.filter((_, i) => !usedEdges.has(i)).map(({ from, to, label }) => ({ from, to, label })),
   };
 }
+
+/** Every model item found and nothing marked wrong; neutral arrows do not count against it. */
+export const isComplete = (grading: Grading) => grading.concepts.matched === grading.concepts.total && grading.links.matched === grading.links.total &&
+  ![...grading.nodes, ...grading.edges].some(item => item.status === "wrong");
 
 /** Saved grading is frozen JSON; refuse anything that does not have this shape. */
 export function readGrading(value: unknown): Grading | null {
